@@ -1,0 +1,5 @@
+# Lucky Sevens — Arcadia reference mini-game (3-reel single-payline slot).
+[game]
+title = "Lucky Sevens"
+entry = "slots:main"
+cost_policy = "wager"   # the game manages its own bets/wins via the SDK

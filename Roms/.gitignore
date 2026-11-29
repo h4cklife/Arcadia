@@ -1,0 +1,7 @@
+# Arcadia does not ship ROMs. Everything in this folder is yours and stays
+# local: ROMs, zips, box art, saves, emulator extras, per-console subfolders.
+# Only this file, the placeholder and the README are tracked.
+*
+!.gitignore
+!.gitkeep
+!README.md

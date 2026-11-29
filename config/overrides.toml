@@ -1,0 +1,52 @@
+# Arcadia metadata overrides.
+#
+# Rename a ROM/game or swap its artwork WITHOUT touching the files on disk.
+# Anything here wins over the auto-detected title/art. Image paths are relative
+# to the project root (same place as this config/ folder's parent).
+#
+# After editing, restart the front-end to pick up changes.
+
+# --- Per-item overrides -------------------------------------------------------
+# id is the item's content id:
+#   ROMs:  "rom:<console-folder>:<rom-file-stem>"   e.g. rom:nes:Super Mario Bros
+#   Games: "game:<Games-subfolder-name>"            e.g. game:example_slots
+#
+# [[item]]
+# id = "rom:nes:Super Mario Bros"
+# title = "Super Mario Bros. (USA)"
+# image = "Roms/nes/boxart/Super Mario Bros.png"
+#
+# [[item]]
+# id = "game:example_slots"
+# title = "Lucky 7s"
+# image = "assets/art/lucky7s.png"
+
+# --- Per-console overrides ----------------------------------------------------
+# key is the Roms/<key> folder name. Override the folder's display name and/or
+# its logo (otherwise assets/consoles/<key>.png is used).
+#
+# [[console]]
+# key = "nes"
+# title = "Nintendo"
+# image = "assets/consoles/nes-custom.png"
+
+# --- PC Games (Roms/pc) — friendly names for the engine data files -------------
+[[item]]
+id = "rom:pc:doom1"
+title = "Doom (Shareware)"
+
+[[item]]
+id = "rom:pc:freedoom1"
+title = "Freedoom: Phase 1"
+
+[[item]]
+id = "rom:pc:freedoom2"
+title = "Freedoom: Phase 2"
+
+# When you add the full games, name them here too, e.g.:
+# [[item]]
+# id = "rom:pc:doom"
+# title = "The Ultimate Doom"
+# [[item]]
+# id = "rom:pc:doom2"
+# title = "Doom II: Hell on Earth"

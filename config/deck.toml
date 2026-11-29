@@ -1,0 +1,44 @@
+# Arcadia arcade-deck profile (Phase 5).
+# profile: a built-in ('xarcade' or 'none'). [keys] records calibrated
+# key names per control; [menu] maps a menu action to deck control ids.
+
+profile = "xarcade"
+
+[keys]
+p1_up = "up"
+p1_down = "down"
+p1_left = "left"
+p1_right = "right"
+p1_b1 = "left ctrl"
+p1_b2 = "left alt"
+p1_b3 = "space"
+p1_b4 = "left shift"
+p1_b5 = "z"
+p1_b6 = "x"
+p1_b7 = "c"
+p1_b8 = "5"
+p1_start = "1"
+p2_up = "r"
+p2_down = "f"
+p2_left = "d"
+p2_right = "g"
+p2_b1 = "a"
+p2_b2 = "s"
+p2_b3 = "q"
+p2_b4 = "w"
+p2_b5 = "e"
+p2_b6 = "["
+p2_b7 = "]"
+p2_b8 = "6"
+p2_start = "2"
+coin1 = "3"
+coin2 = "4"
+
+[menu]
+up = ["p1_up"]
+down = ["p1_down"]
+left = ["p1_left"]
+right = ["p1_right"]
+select = ["p1_b1", "p1_start"]
+back = ["p1_b2"]
+insert_coin = ["coin1", "coin2"]

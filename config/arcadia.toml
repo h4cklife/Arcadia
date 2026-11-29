@@ -1,0 +1,107 @@
+# Arcadia master configuration.
+# The ledger stores an integer "base unit". How that unit is shown on screen
+# is purely a presentation choice (see [credits]).
+
+[general]
+title = "ARCADIA"
+# The UI's "C" dev key inserts this many pulses as a test coin. Must match a key
+# in [coins] below (25 = a quarter). Defaults to 25 if omitted.
+test_coin_pulses = 25
+
+[ui]
+# How the front-end window opens:
+#   "borderless" -> frameless window filling the screen (Chrome-F11 style; the
+#                   default, and the safest under WSL). Toggle with F11 at runtime.
+#   "exclusive"  -> a real fullscreen video-mode switch.
+#   "windowed"   -> an ordinary window at window_size below.
+fullscreen_mode = "borderless"
+window_size = [1280, 720]   # only used in windowed mode
+# On a multi-monitor desktop, which display to open on (0 = first). A single-screen
+# cabinet should leave this at 0. Fullscreen fits this one monitor, not all of them.
+display_index = 0
+# Boot animation at start-up (any key / deck button skips it). Also settable in
+# F4 Config. One of: hacker (default), neon, arcade, mix, vector, bios, hud,
+# loader, random (a different one each boot), off.
+boot_style = "arcade"
+# true  -> the boot animation replays (attract mode) until a key/button is pressed
+# false -> it plays once, then the menu opens
+boot_loop = true
+# Minutes with no input on the menu before Arcadia returns to the looping boot
+# screen (attract mode); any button brings the menu back. Never during a game or
+# while an operator screen (F1–F5) is open. 0 = off. Also F4 Config -> Boot screen.
+idle_boot_minutes = 1
+# CPU / GPU / SSD temperatures on the menu and F4/F5 screens (also F4 Config ->
+# Screen temperatures). Position: "auto" (bottom right if it fits beside the
+# menu's help line, otherwise the top bar), "top", "credits" (under the credits),
+# "footer" (bottom right) or "off". Units: "F" or "C".
+temps_position = "auto"
+temps_units = "F"
+# Interface colour theme (also F4 Config -> Appearance): classic (default),
+# terminal, amber, synthwave, cyberpunk, dos, handheld, home8bit, redalert,
+# arctic, bubblegum, sunset, lemon, purplehaze, lagoon, miami, vaporwave,
+# hotline, toxic, pumpkin, creamsicle, cottoncandy — or one of your own from
+# config/themes.toml ("custom:<key>").
+theme = "sunset"
+# Link the interface theme and the boot animation (also F4 Config -> Appearance):
+#   "off"                 -> set them separately
+#   "theme_follows_boot"  -> the interface takes the colours of the animation that
+#                            was playing when the button was pressed (with
+#                            boot_style = "random" it changes every boot)
+#   "boot_follows_theme"  -> the boot animation is the one paired with the theme
+theme_link = "off"
+
+[credits]
+# "currency"  -> show the balance as money (base units * cents_per_unit, / 100)
+# "credits"   -> show the raw integer base-unit count
+presentation = "currency"
+cents_per_unit = 1          # with presentation="currency": 1 base unit == 1 cent
+currency_symbol = "$"
+
+[coins]
+# Coin acceptor pulse count  ->  base credit units granted.
+# These defaults assume 1 base unit == 1 cent, so values == coin value in cents.
+# Re-map freely to match your acceptor's pulse programming.
+"1" = 1      # 1 pulse  -> penny
+"5" = 5      # 5 pulses -> nickel
+"10" = 10     # 10 pulses -> dime
+"25" = 25     # 25 pulses -> quarter
+
+[paths]
+roms = "Roms"
+games = "Games"
+assets = "assets"                     # console logos live in assets/consoles/
+weblinks = "config/weblinks.toml"
+emulators = "config/emulators.toml"
+overrides = "config/overrides.toml"   # per-item display title / artwork overrides
+deck = "config/deck.toml"             # arcade-deck profile
+
+[play]
+# Default charge applied when a content item does not specify its own policy.
+default_policy = "per_play"   # per_play | wager | free
+default_cost = 25             # base units debited per play under per_play
+
+[creditd]
+# Unix domain socket the credit daemon listens on.
+socket = "/tmp/arcadia-creditd.sock"
+# SQLite ledger file (append-only transaction log + authoritative balance).
+ledger_db = "arcadia-ledger.sqlite3"
+
+[web]
+# Command template used to open a Web content item. "{url}" is substituted.
+# Empty -> use Python's webbrowser module (good for desktop/WSL dev).
+# On a cabinet, e.g.: "chromium-browser --kiosk --incognito {url}"
+browser_cmd = ""
+
+[coin_acceptor]
+# How coins reach the credit daemon:
+#   mock   -> no hardware; insert via `arcadia-credit insert <pulses>` (dev)
+#   serial -> USB-serial bridge (Arduino reading a DG600F); see firmware/
+#   gpio   -> direct Pi GPIO pulse counting (future)
+backend = "serial"
+# For backend = "serial":
+#   Linux: /dev/ttyACM0 (Uno/Leonardo) or /dev/ttyUSB0 (Nano/CH340 clones)
+#   Windows: COM3, etc.
+serial_port = "/dev/ttyUSB0"
+serial_baud = 115200
+# For backend = "gpio":
+gpio_pin = 17

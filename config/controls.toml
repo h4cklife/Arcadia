@@ -1,0 +1,15 @@
+# Arcade-deck / keyboard control map.
+# Maps input -> logical action. Keyboard names follow pygame key names
+# (without the "K_" prefix), lower-cased. Full joystick mapping lands in Phase 5.
+
+[keyboard]
+up = "up"
+down = "down"
+left = "left"
+right = "right"
+select = "return"
+back = "escape"         # also: exit a folder / cancel a search
+insert_coin = "c"       # dev convenience: press C to drop a mock coin
+search = "/"            # start type-to-search in an item list
+quit = "q"
+favorite = "space"      # heart / unheart the highlighted game (deck: P1 B3)

@@ -1,0 +1,1006 @@
+"""Arcadia front-end shell (Phase 1 + Phase 2 launch).
+
+Full-screen menu over Roms / Games / Web sections with a live credit balance.
+ROM items launch their configured emulator (Phase 2); Game items are Phase 3.
+Requires the optional ``ui`` extra (pygame). If no credit daemon is running it
+starts an embedded one so ``arcadia-ui`` works as a single-command dev demo.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import threading
+
+from ..common import config as cfgmod
+from ..common import emulators as emumod
+from ..common import saves as savemod
+from ..common.categories import group_by_category, load_categories
+from ..common.favorites import load_favorites
+from ..common import layouts as layoutmod
+from ..common import gameinfo as infomod
+from ..common.logging import setup
+from ..common.models import ContentKind
+from ..creditd.client import CreditClient, CreditDaemonError
+from ..hw.controls import Action, KeyboardControls
+from ..hw.deck import load_deck
+from ..hw import exit_combo as exitmod
+from ..hw.emulator_input import (
+    default_retroarch_cfg_path, hotkeys_to_disable, load_emulator_input,
+    pygame_to_retroarch,
+)
+from ..launchers import GameLauncher, LaunchResult, RomLauncher, WebLauncher
+from ..sdk import GameContext, GameError, load_entry
+from . import theme
+from .artwork_screen import ArtworkScreen
+from .content_scan import scan_all
+from .controls_screen import ControlsScreen
+from .deck_screen import DeckScreen
+from .images import ImageCache
+from .menu import Group, MenuModel
+from .options_screen import ConfigScreen, GameOptionsScreen
+from .save_screens import InitialsEntry, SaveChooser
+from . import window as winmod
+from .bootscreen import play_boot, resolve_style
+from .idle import IdleTimer
+from . import temps_view
+from ..hw.temps import TempMonitor
+from . import themes as themesmod
+
+log = logging.getLogger("arcadia.ui")
+
+
+def _ensure_creditd(cfg) -> tuple[CreditClient, object | None, object | None]:
+    """Return ``(client, embedded_service, acceptor)``.
+
+    If a ``creditd`` is already running we just connect to it and own neither the
+    service nor the acceptor (both ``None``). Otherwise we start an embedded
+    service and — when a hardware coin backend is configured — start the coin
+    acceptor, so launching the UI alone reads real coins. The returned objects
+    are handed back so the caller can stop them on shutdown.
+    """
+    client = CreditClient(cfg.socket_path)
+    try:
+        client.ping()
+        return client, None, None
+    except CreditDaemonError:
+        log.info("no creditd running; starting embedded credit service")
+        from ..creditd.ledger import Ledger
+        from ..creditd.service import CreditService
+        ledger = Ledger(cfg.ledger_db)
+        svc = CreditService(ledger, cfg.socket_path, cfg.coin_map)
+        svc.start()
+        client.ping()
+        acceptor = _start_embedded_acceptor(cfg, svc)
+        return client, svc, acceptor
+
+
+def _start_embedded_acceptor(cfg, svc) -> object | None:
+    """Start the configured hardware coin acceptor against an embedded service.
+
+    Returns the running acceptor (so it can be stopped later), or ``None`` for
+    the mock backend or if the hardware fails to start — the UI stays up either
+    way. Coins post straight to the shared ledger, which notifies the UI's
+    balance subscription just like the standalone daemon does.
+    """
+    if cfg.coin_backend == "mock":
+        return None
+    from ..hw.coin import build_acceptor
+
+    def on_coin(pulses: int) -> None:
+        units = svc.apply_coin(pulses)
+        if units is None:
+            log.warning("coin: %s pulses -> no mapping (check [coins] in config)",
+                        pulses)
+        else:
+            log.info("coin: %s pulses -> +%s units (balance %s)",
+                     pulses, units, svc.ledger.balance())
+
+    acceptor = build_acceptor(cfg.coin_backend, cfg.serial_port,
+                              cfg.serial_baud, cfg.coin_gpio_pin)
+    try:
+        acceptor.start(on_coin)
+        log.info("embedded coin acceptor '%s' started on %s",
+                 cfg.coin_backend, cfg.serial_port)
+        return acceptor
+    except Exception as exc:  # noqa: BLE001 - keep the UI up regardless
+        log.error("coin acceptor '%s' failed to start: %s", cfg.coin_backend, exc)
+        return None
+
+
+def _dispatch_launch(item, launchers, resume=None) -> LaunchResult:
+    for launcher in launchers:
+        if launcher.can_handle(item):
+            if isinstance(launcher, RomLauncher):
+                return launcher.launch(item, resume=resume)
+            return launcher.launch(item)
+    return LaunchResult(False, "no launcher for this item")
+
+
+def build_library_sections(scanned: dict, favorites, categories) -> dict:
+    """Menu sections in tab order. Favorites/Categories reuse the scanned items
+    (pointers by id — no files are copied or moved)."""
+    launchable = [*scanned.get("Roms", []), *scanned.get("Games", [])]
+    by_id = {it.id: it for it in launchable}
+    fav_items = [by_id[i] for i in favorites.ids if i in by_id]
+    cat_groups = [Group(key=name, name=name, items=items)
+                  for name, items in group_by_category(launchable, categories)]
+    return {"Favorites": fav_items, "Categories": cat_groups, **scanned}
+
+
+def _try_launch(item, cfg, client: CreditClient, launchers, set_toast, pygame,
+                win_mode: str = winmod.DEFAULT_MODE, resume=None) -> None:
+    # Charge per-play cost up front; wager games manage their own economy.
+    charged = False
+    if item.cost_policy == "per_play" and item.cost > 0:
+        try:
+            client.debit(item.cost, reason="play", ref=item.id)
+            charged = True
+        except CreditDaemonError:
+            set_toast(f"Insert {cfg.credits.format(item.cost)} to play")
+            return
+
+    # A ROM/emulator takes over the screen while it runs (a blocking subprocess).
+    external = item.kind == ContentKind.ROM
+
+    result = _dispatch_launch(item, launchers, resume)
+
+    if external:
+        # The emulator has exited: pull Arcadia back to the front (no alt-tab)
+        # and drop any stray input that arrived while it had focus.
+        try:
+            winmod.raise_to_front(pygame, getattr(cfg, "display_index", 0), win_mode)
+            pygame.event.clear()
+            # If the display surface stops being the window's framebuffer, the
+            # menu still takes input but the screen freezes — say so loudly.
+            if winmod.display_is_framebuffer(pygame) is False:
+                log.warning("post-ROM display surface is detached from the window; "
+                            "the screen may not update")
+        except Exception:  # noqa: BLE001 - best-effort on headless/dev
+            pass
+
+    # Refund if we charged but the launch did not actually start.
+    if charged and not result.ok:
+        try:
+            client.credit(item.cost, reason="refund", ref=item.id)
+            set_toast(f"{result.detail} — refunded")
+            return
+        except CreditDaemonError:
+            pass
+    set_toast(result.detail)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="arcadia-ui")
+    parser.add_argument("--config")
+    parser.add_argument("--windowed", action="store_true", help="run in a window")
+    parser.add_argument("--fullscreen-mode", dest="fullscreen_mode",
+                        choices=winmod.MODES,
+                        help="override [ui] fullscreen_mode (default: borderless)")
+    parser.add_argument("--display", type=int, default=None,
+                        help="which monitor to open on (override [ui] display_index)")
+    args = parser.parse_args(argv)
+
+    setup("arcadia-ui")
+    cfg = cfgmod.load(args.config)
+    emu = emumod.load(cfg.emulators_path)
+
+    try:
+        import pygame
+    except ImportError:
+        print("pygame is required for the UI. Install it with:\n"
+              "    pip install -e '.[ui]'")
+        return 1
+
+    client, _embedded, _acceptor = _ensure_creditd(cfg)
+    controls_path = cfg.root / "config" / "controls.toml"
+    controls = KeyboardControls.from_toml(controls_path)
+
+    # Emulator input: our source map + the overlay RetroArch reads.
+    source_path = cfg.root / "config" / "emulator_input.toml"
+    imap = load_emulator_input(source_path)
+
+    # Arcade deck (Phase 5): a keyboard/mouse HID. Its menu keymap is resolved
+    # alongside the keyboard; F3 opens the Deck screen to calibrate / apply it.
+    deck = load_deck(cfg.deck_path)
+    controls_screen = ControlsScreen(
+        controls, imap,
+        controls_path=controls_path,
+        overlay_path=emu.defaults.appendconfig,
+        source_path=source_path,
+        retroarch_cfg_path=default_retroarch_cfg_path(),
+        deck=deck,
+    )
+    deck_screen = DeckScreen(deck, cfg.deck_path, imap, source_path,
+                             overlay_path=emu.defaults.appendconfig)
+    # Trackball (mouse) -> menu scroll accumulator.
+    trackball = {"accum": 0.0}
+
+    # Save system: per-game modes (config/saves.toml) + RetroArch's state files.
+    config_dir = cfg.root / "config"
+    save_settings = savemod.load_settings(config_dir / "saves.toml")
+    ra_paths = savemod.RetroArchPaths.from_cfg(default_retroarch_cfg_path())
+
+    def _core_for(console: str, target: str | None = None) -> str:
+        return emu.core_for(console, target)   # per game file: PC mixes engines
+
+    save_mgr = savemod.SaveManager(save_settings,
+                                   savemod.SaveStore(ra_paths, _core_for),
+                                   config_dir / "retroarch-saves.cfg")
+
+    # Library views: Favorites + Categories point at the scanned items by id.
+    favorites = load_favorites(config_dir / "favorites.toml")
+    categories = load_categories(config_dir / "categories.toml")
+    scanned = scan_all(cfg, emu)
+    model = MenuModel(build_library_sections(scanned, favorites, categories),
+                      grouped_sections=("Roms", "Categories"),
+                      mixed_sections=("Favorites", "Categories"))
+    model.marks = set(favorites.ids)
+    model.select_section("Favorites" if len(favorites) else "Roms")
+
+    # Extra details for the art panel (year, publisher, players, …) + play stats.
+    ra_cfg_path = default_retroarch_cfg_path()
+    info_provider = infomod.InfoProvider(
+        infomod.load_gameinfo(config_dir / "gameinfo.json"), categories, save_mgr,
+        infomod.runtime_log_dir(savemod.read_retroarch_cfg(ra_cfg_path),
+                                ra_cfg_path.parent))
+
+    def refresh_library() -> None:
+        info_provider.invalidate()
+        sections = build_library_sections(scanned, favorites, categories)
+        model.replace_section("Favorites", sections["Favorites"])
+        model.replace_section("Categories", sections["Categories"])
+        model.marks = set(favorites.ids)
+
+    # Live balance via subscription.
+    balance_box = {"value": client.balance()}
+    stop_evt = threading.Event()
+    client.subscribe(lambda b: balance_box.__setitem__("value", b), stop_evt)
+
+    pygame.init()
+    # Window mode: borderless-fullscreen by default (Chrome-F11 style), toggled
+    # live with F11. `fs_mode` is the fullscreen variant F11 flips back to.
+    win_mode = winmod.resolve_mode(cfg.fullscreen_mode, windowed=args.windowed,
+                                   cli_mode=args.fullscreen_mode)
+    fs_mode = args.fullscreen_mode if args.fullscreen_mode in ("borderless", "exclusive") \
+        else (cfg.fullscreen_mode if cfg.fullscreen_mode in ("borderless", "exclusive")
+              else "borderless")
+    disp_idx = args.display if args.display is not None else cfg.display_index
+    cfg.display_index = disp_idx  # let the --display override reach _try_launch's raise
+    # Keep the RetroArch video overlay in sync so ROMs open borderless-fullscreen
+    # on the same monitor (RetroArch's monitor_index is 1-based; 0 = auto), and
+    # disable any global hotkey whose key a deck button also emits (e.g. P2 Down
+    # == "f" == toggle-fullscreen) so normal play can't trigger it.
+    deck_keys = [pygame_to_retroarch(c.key) for c in deck.controls if c.key]
+    disable = hotkeys_to_disable(deck_keys, default_retroarch_cfg_path())
+    try:
+        emumod.write_video_overlay(emu.defaults.video_appendconfig,
+                                   monitor_index=disp_idx + 1,
+                                   disable_hotkeys=disable)
+    except OSError:
+        pass
+    screen = winmod.apply(pygame, win_mode, cfg.window_size, disp_idx)
+    pygame.display.set_caption(cfg.title)
+    clock = pygame.time.Clock()
+    font = pygame.font.SysFont("dejavusansmono", 26)
+    big = pygame.font.SysFont("dejavusansmono", 44, bold=True)
+    small = pygame.font.SysFont("dejavusansmono", 20)
+
+    images = ImageCache()
+
+    # Interface theme: built-ins + config/themes.toml; applied before anything draws.
+    all_themes = themesmod.all_themes(themesmod.load_custom(config_dir / "themes.toml"))
+    if cfg.theme not in all_themes:
+        log.warning("unknown theme %r — using Arcadia Classic", cfg.theme)
+        cfg.theme = themesmod.DEFAULT_THEME
+    active_theme = {"key": cfg.theme}
+
+    def show_theme(key: str, why: str) -> None:
+        """Put a theme on screen (does not change the saved [ui] theme)."""
+        t = themesmod.resolve(key, all_themes)
+        themesmod.apply_theme(t)
+        active_theme["key"] = t.key
+        log.info("interface theme: %s (%s)", t.name, why)
+
+    show_theme(cfg.theme, "from [ui] theme")
+    artwork_screen = ArtworkScreen(cfg, model, images)
+    toast = {"text": "", "until": 0}
+
+    def set_toast(text: str) -> None:
+        toast["text"] = text
+        toast["until"] = pygame.time.get_ticks() + 3500
+
+    fonts = {"small": small, "font": font, "big": big}
+
+    def exit_watch(on_arm, on_cancel, on_fire):
+        """Deck exit-combo watcher for one game, or None (off / no keys)."""
+        if not deck.exit_enabled or not deck.exit_keys():
+            return None
+        return exitmod.DeckExitWatcher(deck.exit_keys(), deck.exit_hold,
+                                       on_arm, on_cancel, on_fire)
+
+    if deck.exit_enabled and deck.exit_keys():
+        ok, why = exitmod.availability()
+        (log.info if ok else log.warning)(
+            "deck exit combo (hold %s for %.1fs): %s", deck.exit_label(),
+            deck.exit_hold, "ready — " + why if ok else "OFF — " + why)
+
+    def run_game(item) -> LaunchResult:
+        try:
+            entry = load_entry(item)
+        except GameError as exc:
+            return LaunchResult(False, str(exc))
+        ctx = GameContext(game_id=item.id, client=client, fmt=cfg.credits,
+                          controls=controls, screen=screen, pygame=pygame,
+                          clock=clock, fonts=fonts)
+        # Mini-games run inside Arcadia: the exit combo just posts a QUIT event,
+        # which games treat as "leave".
+        watcher = exit_watch(None, None,
+                             lambda: pygame.event.post(pygame.event.Event(pygame.QUIT)))
+        started = watcher is not None and watcher.start()
+        try:
+            entry(ctx)
+        except Exception as exc:  # noqa: BLE001 - keep a game crash from killing the UI
+            log.exception("game crashed")
+            return LaunchResult(False, f"game error: {exc}")
+        finally:
+            if started:
+                watcher.stop()
+        return LaunchResult(True, f"thanks for playing {item.title}")
+
+    # Per-game control layouts (pinball flippers on the deck's side buttons).
+    ra_cfg = savemod.read_retroarch_cfg(default_retroarch_cfg_path())
+    remap_dir = ra_cfg.get("input_remapping_directory", "")
+    if not remap_dir or remap_dir == "default":
+        remap_dir = str(default_retroarch_cfg_path().parent / "config" / "remaps")
+    layouts_on, layout_defs = layoutmod.load_layouts(config_dir / "control_layouts.toml")
+    layout_mgr = layoutmod.LayoutManager(
+        layout_defs, layouts_on, layoutmod.GameLayouts.load(config_dir / "game_layouts.toml"),
+        layoutmod.Path(remap_dir), save_mgr.store.core_name,
+        config_dir / ".arcadia-remaps.json", core_id=emu.core_for)
+
+    def layout_hook(item):
+        return layout_mgr.prepare(item, categories.category_of(item.id), deck)
+
+    rom_launcher = RomLauncher(emu, saves=save_mgr, exit_watch=exit_watch,
+                               session_overlay=config_dir / "retroarch-session.cfg",
+                               layout_hook=layout_hook)
+    launchers = [WebLauncher(cfg.browser_cmd), rom_launcher,
+                 GameLauncher(run_game)]
+
+    chooser = SaveChooser()
+    initials = InitialsEntry()
+    game_options = GameOptionsScreen(save_mgr, favorites, categories,
+                                     on_library_change=refresh_library,
+                                     images=images, layouts=layout_mgr)
+    consoles = [(g.key, g.name) for g in model.console_groups()]
+
+    def set_boot_style(choice: str) -> None:
+        cfg.boot_style = choice
+        try:
+            cfgmod.set_ui_value(cfg.config_path, "boot_style", choice)
+        except OSError as exc:
+            log.warning("could not save boot_style: %s", exc)
+
+    def set_theme(key: str) -> None:
+        cfg.theme = key
+        show_theme(key, "chosen in F4 Config")
+        try:
+            cfgmod.set_ui_value(cfg.config_path, "theme", key)
+        except OSError as exc:
+            log.warning("could not save theme: %s", exc)
+
+    def set_link(mode: str) -> None:
+        cfg.theme_link = mode
+        log.info("theme link: %s", mode)
+        try:
+            cfgmod.set_ui_value(cfg.config_path, "theme_link", mode)
+        except OSError as exc:
+            log.warning("could not save theme_link: %s", exc)
+
+    def set_boot_loop(on: bool) -> None:
+        cfg.boot_loop = on
+        try:
+            cfgmod.set_ui_value(cfg.config_path, "boot_loop", on)
+        except OSError as exc:
+            log.warning("could not save boot_loop: %s", exc)
+
+    def set_idle_minutes(minutes: int) -> None:
+        cfg.idle_boot_minutes = minutes
+        log.info("idle return to boot screen: %s", f"{minutes} min" if minutes else "off")
+        try:
+            cfgmod.set_ui_value(cfg.config_path, "idle_boot_minutes", minutes)
+        except OSError as exc:
+            log.warning("could not save idle_boot_minutes: %s", exc)
+
+    # CPU / GPU / SSD readout (read on a background thread; paused during games).
+    temp_mon = TempMonitor(interval=5.0)
+    if cfg.temps_position != "off":
+        temp_mon.start()
+
+    def set_temps_position(pos: str) -> None:
+        cfg.temps_position = pos
+        if pos != "off":
+            temp_mon.start()
+            temp_mon.poll_once()            # show the readout right away
+        try:
+            cfgmod.set_ui_value(cfg.config_path, "temps_position", pos)
+        except OSError as exc:
+            log.warning("could not save temps_position: %s", exc)
+
+    def set_temps_units(units: str) -> None:
+        cfg.temps_units = units
+        try:
+            cfgmod.set_ui_value(cfg.config_path, "temps_units", units)
+        except OSError as exc:
+            log.warning("could not save temps_units: %s", exc)
+
+    config_screen = ConfigScreen(save_mgr, categories, consoles,
+                                 items_provider=lambda: [*scanned.get("Roms", []),
+                                                         *scanned.get("Games", [])],
+                                 boot_get=lambda: cfg.boot_style,
+                                 boot_set=set_boot_style,
+                                 loop_get=lambda: cfg.boot_loop,
+                                 loop_set=set_boot_loop,
+                                 themes=all_themes,
+                                 theme_get=lambda: cfg.theme,
+                                 theme_set=set_theme,
+                                 link_get=lambda: cfg.theme_link,
+                                 link_set=set_link,
+                                 active_theme_get=lambda: active_theme["key"],
+                                 idle_get=lambda: cfg.idle_boot_minutes,
+                                 idle_set=set_idle_minutes,
+                                 temps_get=lambda: cfg.temps_position,
+                                 temps_set=set_temps_position,
+                                 units_get=lambda: cfg.temps_units,
+                                 units_set=set_temps_units)
+
+    def run_boot(choice: str, loop: bool = False) -> bool:
+        """Play the boot animation for a choice (replaying until a button when
+        ``loop``); False if the window was closed."""
+        if cfg.theme_link == "boot_follows_theme" and choice != "off":
+            choice = themesmod.boot_for_theme(themesmod.resolve(cfg.theme, all_themes))
+        style = resolve_style(choice)
+        if style is None:
+            return True
+        nxt = (lambda: resolve_style("random")) if choice == "random" else None
+        played = {"style": style}
+
+        def on_style(s: str) -> None:
+            played["style"] = s
+            log.info("boot animation: %s", s)
+
+        try:
+            ok = play_boot(pygame, screen, style, title=cfg.title, loop=loop,
+                           next_style=nxt, on_style=on_style)
+        except Exception:  # noqa: BLE001 - an animation must never block the cabinet
+            log.exception("boot animation failed")
+            return True
+        if cfg.theme_link == "theme_follows_boot":
+            t = themesmod.theme_for_boot(played["style"], all_themes,
+                                         avoid=themesmod.read_last_theme())
+            show_theme(t.key, f"following boot animation '{played['style']}'")
+            themesmod.write_last_theme(t.key)
+        return ok
+
+    _boot_ok = run_boot(cfg.boot_style, loop=cfg.boot_loop)
+
+    idle = IdleTimer(lambda: cfg.idle_boot_minutes)
+    # Input that counts as "someone is here" (resets the idle timer).
+    activity_events = {pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN, pygame.MOUSEMOTION,
+                       pygame.JOYBUTTONDOWN, pygame.JOYHATMOTION}
+
+    def launch_now(item, resume=None) -> None:
+        temp_mon.pause()                    # no sensor polling while a game runs
+        try:
+            _try_launch(item, cfg, client, launchers, set_toast, pygame, win_mode,
+                        resume=resume)
+        finally:
+            temp_mon.resume()
+        idle.poke()                         # the idle clock restarts after a game
+        info_provider.invalidate()          # play stats / saves just changed
+        new = rom_launcher.last_save if item.kind == ContentKind.ROM else None
+        if new is not None:
+            images.invalidate(str(new.path) + ".png")
+            if save_mgr.policy_for(item).initials:
+                initials.open(new)
+
+    def request_launch(item) -> None:
+        """Play a game, first offering Continue / Start fresh or the save picker."""
+        if item.kind == ContentKind.ROM:
+            policy = save_mgr.policy_for(item)
+            slots = save_mgr.slots_for(item) if policy.enabled else []
+            if policy.mode == "single":
+                slots = [s for s in slots if s.slot == 0]
+            if slots:
+                for sl in slots:
+                    images.invalidate(str(sl.path) + ".png")
+                chooser.open(item, policy.mode, slots)
+                return
+        launch_now(item)
+
+    def toggle_favorite(item) -> None:
+        now = favorites.toggle(item.id)
+        favorites.save()
+        refresh_library()
+        set_toast(f"♥ {item.title} added to Favorites" if now
+                  else f"{item.title} removed from Favorites")
+
+    def operator_screen_open() -> bool:
+        return any(s.active for s in (game_options, config_screen, controls_screen,
+                                      deck_screen, artwork_screen))
+
+    def idle_return_to_boot() -> bool:
+        """Back to the looping boot screen; False if the window was closed."""
+        log.info("no input for %d min — returning to the boot screen",
+                 cfg.idle_boot_minutes)
+        chooser.active = False              # an abandoned save prompt is dismissed
+        initials.active = False             # (the save itself is kept, no initials)
+        if model.searching:
+            model.clear_search()
+        ok = run_boot(cfg.boot_style if cfg.boot_style != "off" else "hacker", loop=True)
+        pygame.event.clear()                # the wake-up press doesn't act on the menu
+        idle.poke()
+        return ok
+
+    running = _boot_ok
+    idle.poke()
+    while running:
+        for event in pygame.event.get():
+            if event.type in activity_events:
+                idle.poke()
+            if event.type == pygame.QUIT:
+                running = False
+            elif event.type == pygame.KEYDOWN:
+                name = pygame.key.name(event.key)
+                key_action = controls.action_for_key(name) or deck.action_for_key(name)
+                # Save prompt / picker and initials: deck-drivable, players see these.
+                if chooser.active:
+                    done = chooser.handle(key_action)
+                    if done and done[0] == "play":
+                        launch_now(chooser.item, resume=done[1])
+                    continue
+                if initials.active:
+                    done = initials.handle(key_action)
+                    if done and done[0] == "done" and initials.slot is not None:
+                        save_mgr.store.set_initials(initials.slot, done[1])
+                        set_toast(f"saved as {done[1]}")
+                    continue
+                # Operator screens (opened with F4 / F5 from a keyboard only).
+                if game_options.active:
+                    done = game_options.handle(key_action, name)
+                    if done and done[0] == "closed" and game_options.return_to:
+                        game_options.return_to.open(keep_position=True)
+                    continue
+                if config_screen.active:
+                    done = config_screen.handle(key_action, name)
+                    if done and done[0] == "preview_boot":
+                        choice = done[1] if done[1] != "off" else "hacker"
+                        if not run_boot(choice):
+                            running = False
+                        continue
+                    if done and done[0] == "open_game":
+                        config_screen.active = False
+                        game_options.open(done[1], return_to=config_screen)
+                    continue
+                # The Controls screen captures all keys while it is open.
+                if controls_screen.active:
+                    controls_screen.handle_keydown(name)
+                    continue
+                if artwork_screen.active:
+                    artwork_screen.handle_keydown(name)
+                    continue
+                if deck_screen.active:
+                    deck_screen.handle_keydown(name)
+                    continue
+                if name == "f1":
+                    controls_screen.open()
+                    continue
+                if name == "f2":
+                    artwork_screen.open()
+                    continue
+                if name == "f3":
+                    deck_screen.open()
+                    continue
+                if name == "f4":
+                    config_screen.open()
+                    continue
+                if name == "f5":
+                    cur = model.current_item if model.showing_items() else None
+                    if cur is not None and cur.kind in (ContentKind.ROM, ContentKind.GAME):
+                        game_options.open(cur)
+                    else:
+                        set_toast("F5: highlight a game first")
+                    continue
+                if name == "f11":
+                    # Toggle fullscreen (borderless/exclusive) <-> windowed.
+                    win_mode = "windowed" if win_mode != "windowed" else fs_mode
+                    screen = winmod.apply(pygame, win_mode, cfg.window_size, disp_idx)
+                    continue
+                # Keyboard first, then the arcade deck's own keymap.
+                action = key_action
+                if action == Action.FAVORITE and not model.searching:
+                    cur = model.current_item if model.showing_items() else None
+                    if cur is not None and cur.kind in (ContentKind.ROM, ContentKind.GAME):
+                        toggle_favorite(cur)
+                    continue
+                ch = event.unicode
+                if model.searching:
+                    # Type-to-search: letters build the query; Esc cancels.
+                    if action == Action.BACK:
+                        model.clear_search()
+                    elif event.key == pygame.K_BACKSPACE:
+                        model.backspace()
+                    elif action == Action.SELECT:
+                        selected = model.handle(Action.SELECT)
+                        if selected is not None:
+                            request_launch(selected)
+                    elif action in (Action.UP, Action.DOWN):
+                        model.handle(action)
+                    elif ch and ch.isprintable() and not ch.isspace():
+                        model.append_query(ch)
+                else:
+                    if action == Action.QUIT:
+                        running = False
+                    elif action == Action.INSERT_COIN:
+                        # Dev: insert a configured test coin (default = a quarter,
+                        # 25 pulses). Set [general] test_coin_pulses to change it.
+                        pulses = cfg.test_coin_pulses
+                        try:
+                            client.insert_coin(pulses)
+                            units = cfg.coin_map.get(pulses)
+                            if units is None:
+                                set_toast(f"coin: {pulses} pulses not in coin map")
+                            else:
+                                set_toast(f"Coin inserted (+{cfg.credits.format(units)})")
+                        except CreditDaemonError as exc:
+                            set_toast(f"coin error: {exc}")
+                    elif action == Action.SEARCH:
+                        model.start_search()
+                    elif action is not None:
+                        selected = model.handle(action)
+                        if selected is not None:
+                            request_launch(selected)
+                    elif ch and ch.isalnum():
+                        # Letter/number jump to the first matching title.
+                        model.jump_to_letter(ch)
+            elif event.type == pygame.MOUSEMOTION and deck.uses_trackball:
+                # Trackball scroll: step the menu once per ~45px of vertical travel.
+                if not (controls_screen.active or artwork_screen.active
+                        or deck_screen.active or model.searching):
+                    trackball["accum"] += event.rel[1]
+                    while trackball["accum"] >= 45:
+                        trackball["accum"] -= 45
+                        model.handle(Action.DOWN)
+                    while trackball["accum"] <= -45:
+                        trackball["accum"] += 45
+                        model.handle(Action.UP)
+            elif event.type == pygame.MOUSEBUTTONDOWN and deck.uses_trackball:
+                # Trackball/left click selects on the main menu.
+                if (event.button == 1 and not (controls_screen.active
+                        or artwork_screen.active or deck_screen.active
+                        or model.searching)):
+                    selected = model.handle(Action.SELECT)
+                    if selected is not None:
+                        request_launch(selected)
+
+        # Apply any downloaded artwork to the live menu, even while closed.
+        artwork_screen.apply_events()
+
+        # Attract mode: idle on the menu -> back to the looping boot screen.
+        if running and idle.expired():
+            if operator_screen_open():
+                idle.poke()                 # never while the operator is configuring
+            elif not idle_return_to_boot():
+                running = False
+                continue
+
+        if chooser.active:
+            chooser.render(screen, fonts, images)
+        elif initials.active:
+            initials.render(screen, fonts)
+        elif game_options.active:
+            game_options.render(screen, fonts, images)
+        elif config_screen.active:
+            config_screen.render(screen, fonts, images)
+        elif controls_screen.active:
+            controls_screen.render(screen, fonts)
+        elif deck_screen.active:
+            deck_screen.render(screen, fonts)
+        elif artwork_screen.active:
+            artwork_screen.render(screen, fonts)
+        else:
+            _render(screen, font, big, small, cfg, model, balance_box["value"],
+                    toast, images, info_provider.details)
+        if cfg.temps_position != "off" and (
+                game_options.active or config_screen.active
+                or not (chooser.active or initials.active or controls_screen.active
+                        or deck_screen.active or artwork_screen.active)):
+            _draw_temps(screen, big, small, cfg, balance_box["value"], temp_mon.latest(),
+                        footer=(config_screen.footer if config_screen.active else
+                                game_options.footer if game_options.active else None))
+        pygame.display.flip()
+        clock.tick(60)
+
+    stop_evt.set()
+    temp_mon.stop()
+    if _acceptor is not None:
+        _acceptor.stop()
+    if _embedded is not None:
+        _embedded.stop()
+    pygame.quit()
+    return 0
+
+
+MENU_FOOTER = ("Enter: play  Esc: back  Space/P1-B3: ♥  /: search  A-Z: jump  "
+               "F1 controls  F2 art  F3 deck  F4 config  F5 game  F11 full  Q quit")
+
+
+def _draw_temps(screen, big, small, cfg, balance: int, readings, footer=None) -> None:
+    """The CPU/GPU/SSD readout. ``footer`` is the F4/F5 help line (None = the menu)."""
+    segs = temps_view.segments(readings, cfg.temps_units)
+    if not segs:
+        return
+    w, _h = screen.get_size()
+    # Auto decides from the game menu's help line, so every screen agrees.
+    pos = temps_view.resolve(cfg.temps_position, small.size(MENU_FOOTER)[0],
+                             temps_view.width(small, segs), w)
+    if footer is not None:                  # F4 / F5 screens: no credits box
+        temps_view.draw(screen, small, segs, pos, footer_w=small.size(footer)[0])
+        return
+    bal_str = cfg.credits.format(balance)
+    credits_w = max(small.size("CREDITS")[0], big.size(bal_str)[0])
+    # Bottom of the credit digits (ascent: digits have no descenders), so option B
+    # sits between the credits and the artwork panel.
+    credits_bottom = 24 + small.get_height() + 2 + big.get_ascent()
+    temps_view.draw(screen, small, segs, pos,
+                    top_left_end=theme.MARGIN + big.size(cfg.title)[0],
+                    top_right_start=w - theme.MARGIN - credits_w,
+                    credits_bottom=credits_bottom,
+                    footer_w=small.size(MENU_FOOTER)[0])
+
+
+def _render(screen, font, big, small, cfg, model: MenuModel, balance: int,
+            toast, images: ImageCache | None = None, details=None) -> None:
+    import pygame
+
+    screen.fill(theme.BG)
+    w, _h = screen.get_size()
+
+    title = big.render(cfg.title, True, theme.ACCENT)
+    screen.blit(title, (theme.MARGIN, 24))
+
+    # Credits block (top-right): "CREDITS" label above the value.
+    clabel = small.render("CREDITS", True, theme.ACCENT_DIM)
+    screen.blit(clabel, (w - clabel.get_width() - theme.MARGIN, 24))
+    bal_str = cfg.credits.format(balance)
+    bal = big.render(bal_str, True, theme.COIN)
+    screen.blit(bal, (w - bal.get_width() - theme.MARGIN,
+                      24 + clabel.get_height() + 2))
+
+    # Section tabs.
+    x = theme.MARGIN
+    for i, section in enumerate(model.sections):
+        color = theme.SELECT if i == model.section_idx else theme.TEXT_DIM
+        surf = font.render(f"[ {section.name} ]", True, color)
+        screen.blit(surf, (x, 100))
+        x += surf.get_width() + 24
+
+    # Breadcrumb (e.g. "Roms / NES") and search bar.
+    crumb = small.render(" / ".join(model.breadcrumb()), True, theme.ACCENT_DIM)
+    screen.blit(crumb, (theme.MARGIN, 150))
+    if model.searching:
+        sb = font.render(f"Search: {model.query}_", True, theme.SELECT)
+        screen.blit(sb, (theme.MARGIN, 174))
+
+    # Right-hand artwork panel for the highlighted folder/item.
+    if images is not None:
+        _render_art_panel(screen, big, small, cfg, model, images, details)
+
+    top = 210
+    bottom_reserve = 90
+    max_visible = max(1, (screen.get_height() - top - bottom_reserve) // theme.ITEM_H)
+
+    if model.browsing_groups():
+        _render_folders(screen, font, small, model, top, max_visible)
+    else:
+        _render_items(screen, font, small, cfg, model, top, max_visible)
+
+    footer = small.render(MENU_FOOTER, True, theme.TEXT_DIM)
+    screen.blit(footer, (theme.MARGIN, screen.get_height() - 40))
+
+    if toast["text"] and pygame.time.get_ticks() < toast["until"]:
+        t = small.render(toast["text"], True, theme.ACCENT)
+        screen.blit(t, (theme.MARGIN, screen.get_height() - 72))
+
+
+def _truncate(font, text: str, max_w: int) -> str:
+    if font.size(text)[0] <= max_w:
+        return text
+    ell = "…"
+    while text and font.size(text + ell)[0] > max_w:
+        text = text[:-1]
+    return text + ell
+
+
+def _wrap(font, text: str, max_w: int, max_lines: int) -> list[str]:
+    """Greedy word-wrap to ``max_lines``; the last line gets an ellipsis if cut."""
+    words, lines, cur = text.split(), [], ""
+    for w in words:
+        trial = f"{cur} {w}".strip()
+        if font.size(trial)[0] <= max_w:
+            cur = trial
+            continue
+        lines.append(cur)
+        cur = w
+        if len(lines) == max_lines:
+            break
+    if cur and len(lines) < max_lines:
+        lines.append(cur)
+    if len(lines) == max_lines and " ".join(lines) != " ".join(words):
+        lines[-1] = _truncate(font, lines[-1] + " …", max_w)
+    return lines
+
+
+def _wrap_segments(font, line: str, max_w: int) -> list[str]:
+    """Split a 'a · b · c' line into rows at the separators; a lone piece that is
+    still too wide is truncated."""
+    rows, cur = [], ""
+    for part in line.split(" · "):
+        trial = f"{cur} · {part}" if cur else part
+        if cur and font.size(trial)[0] > max_w:
+            rows.append(cur)
+            cur = part
+        else:
+            cur = trial
+    if cur:
+        rows.append(cur)
+    return [_truncate(font, r, max_w) for r in rows]
+
+
+def _render_art_panel(screen, big, small, cfg, model: MenuModel,
+                      images: ImageCache, details=None) -> None:
+    """Draw the highlighted folder's logo, or the highlighted item's cover plus its
+    details (year · publisher, players · category · rating, series, play stats,
+    saves) and — for arcade games — a short description."""
+    import pygame
+
+    w, h = screen.get_size()
+    panel_w = 400
+    panel_x = w - panel_w - theme.MARGIN
+    panel_y = 120          # sit just under the credit value (was 210)
+    panel_h = h - panel_y - 90
+    line_h = small.get_linesize()
+
+    lines: list[str] = []
+    desc_lines: list[str] = []
+    if model.browsing_groups():
+        group = model.current_group
+        art = group.art if group else ""
+        caption = group.name if group else ""
+    else:
+        item = model.current_item
+        art = (item.metadata.get("boxart") if item else "") or ""
+        caption = item.title if item else ""
+        if item is not None and details is not None:
+            try:
+                lines, desc = details(item)
+            except Exception:  # noqa: BLE001 - details are decoration, never fatal
+                lines, desc = [], ""
+            # Long detail lines wrap at their " · " separators (pieces stay whole).
+            lines = [row for line in lines
+                     for row in _wrap_segments(small, line, panel_w - 32)]
+            if desc:
+                room = max(0, (panel_h - 70 - 220 - len(lines) * line_h) // line_h - 1)
+                desc_lines = _wrap(small, desc, panel_w - 32, min(8, room))
+
+    text_h = (len(lines) + len(desc_lines) + (1 if desc_lines else 0)) * line_h
+    text_h += 12 if text_h else 0
+    art_h = max(160, panel_h - 70 - text_h)
+
+    panel = pygame.Rect(panel_x, panel_y, panel_w, panel_h)
+    pygame.draw.rect(screen, theme.PANEL, panel, border_radius=12)
+
+    surf = images.get(art, (panel_w - 32, art_h - 32)) if art else None
+    if surf is not None:
+        rect = surf.get_rect(center=(panel_x + panel_w // 2,
+                                     panel_y + art_h // 2))
+        screen.blit(surf, rect)
+    else:
+        msg = small.render("no image", True, theme.TEXT_DIM)
+        screen.blit(msg, msg.get_rect(center=(panel_x + panel_w // 2,
+                                              panel_y + art_h // 2)))
+
+    if caption:
+        label = _truncate(big, caption, panel_w - 32)
+        cap = big.render(label, True, theme.TEXT)
+        screen.blit(cap, cap.get_rect(center=(panel_x + panel_w // 2,
+                                              panel_y + art_h + 32)))
+
+    y = panel_y + art_h + 70
+    for line in lines:
+        surf = small.render(line, True, theme.ACCENT)
+        screen.blit(surf, surf.get_rect(midtop=(panel_x + panel_w // 2, y)))
+        y += line_h
+    if desc_lines:
+        y += line_h // 2
+        for line in desc_lines:
+            screen.blit(small.render(line, True, theme.TEXT_DIM), (panel_x + 16, y))
+            y += line_h
+
+
+def _scroll_hints(screen, small, start, end, total, cursor, top, max_visible) -> None:
+    if start > 0:
+        screen.blit(small.render("▲ more", True, theme.TEXT_DIM),
+                    (theme.MARGIN, top - 26))
+    if end < total:
+        screen.blit(small.render("▼ more", True, theme.TEXT_DIM),
+                    (theme.MARGIN, top + max_visible * theme.ITEM_H))
+    # Position indicator sits over the list (left), clear of the raised art panel.
+    pos = small.render(f"{cursor + 1}/{total}", True, theme.TEXT_DIM)
+    screen.blit(pos, (theme.MARGIN + 150, top - 26))
+
+
+def _render_folders(screen, font, small, model, top, max_visible) -> None:
+    groups = model.current_section.groups
+    if not groups:
+        screen.blit(font.render("(no content found — drop files in this folder)",
+                                True, theme.TEXT_DIM), (theme.MARGIN, top))
+        return
+    start, end = model.visible_range(max_visible)
+    for row, i in enumerate(range(start, end)):
+        g = groups[i]
+        selected = (i == model.group_idx)
+        color = theme.SELECT if selected else theme.TEXT
+        prefix = ">" if selected else " "
+        name = _truncate(font, g.name, 540)
+        label = font.render(f"{prefix} \U0001f4c1 {name}", True, color)
+        screen.blit(label, (theme.MARGIN, top + row * theme.ITEM_H))
+        cnt = small.render(f"{len(g.items)} games", True, theme.TEXT_DIM)
+        screen.blit(cnt, (640, top + row * theme.ITEM_H + 4))
+    _scroll_hints(screen, small, start, end, len(groups), model.group_idx,
+                  top, max_visible)
+
+
+def _render_items(screen, font, small, cfg, model, top, max_visible) -> None:
+    items = model.active_items
+    if not items:
+        if model.searching:
+            msg = "(no matches — Esc to clear search)"
+        elif model.current_section.name == "Favorites":
+            msg = "(no favorites yet — highlight a game and press Space / P1-B3 to ♥ it)"
+        else:
+            msg = "(empty — drop files in this folder)"
+        screen.blit(font.render(msg, True, theme.TEXT_DIM), (theme.MARGIN, top))
+        return
+    start, end = model.visible_range(max_visible)
+    for row, i in enumerate(range(start, end)):
+        item = items[i]
+        selected = (i == model.item_idx)
+        disabled = item.metadata.get("enabled", True) is False
+        color = theme.TEXT_DIM if disabled else (theme.SELECT if selected else theme.TEXT)
+        prefix = ">" if selected else " "
+        if item.cost_policy == "wager":
+            cost = "WAGER"
+        elif item.cost <= 0:
+            cost = "FREE"
+        else:
+            cost = cfg.credits.format(item.cost)
+        suffix = "  (unavailable)" if disabled else ""
+        heart = "♥ " if item.id in model.marks else ""
+        title = _truncate(font, f"{heart}{item.title}{suffix}", 540)
+        surf = font.render(f"{prefix} {title}", True, color)
+        screen.blit(surf, (theme.MARGIN, top + row * theme.ITEM_H))
+        if model.current_section.mixed:
+            # Favorites / Categories mix consoles: show which one.
+            badge = item.metadata.get("console_title") or (
+                "Game" if item.kind == ContentKind.GAME else item.console)
+            cost = f"{badge}  ·  {cost}"
+        cs = small.render(cost, True, theme.TEXT_DIM)
+        screen.blit(cs, (640, top + row * theme.ITEM_H + 4))
+    _scroll_hints(screen, small, start, end, len(items), model.item_idx,
+                  top, max_visible)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

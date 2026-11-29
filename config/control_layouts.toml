@@ -1,0 +1,55 @@
+# Arcadia per-game control layouts.
+#
+# Pinball: the X-Arcade's two side MOUSE-CLICK buttons (left click / right click)
+# become the flippers. Applied automatically to every game in the "Pinball"
+# category; change it per game with F5 -> Control layout (Auto / Standard /
+# Pinball flippers).
+#
+# How: per launch only. Each click is added as the flipper button's *mouse
+# binding* (e.g. input_player1_left_mbtn = "1") — RetroArch keeps mouse and
+# keyboard bindings separately, so the stick, A, the coin buttons (3/4) and
+# Select all keep working exactly as in every other game. Nothing is written to
+# your RetroArch settings or remap folder.
+#
+# PC Games: B7 / B8 = previous / next weapon and B4 = fire, in Doom (PrBoom) and
+# Wolfenstein 3D (ECWolf). Applied automatically to every PC game.
+#
+# Sources: mouse_left / mouse_right / mouse_middle, or a deck control id (e.g.
+# p1_b7) — keyboard sources use the spare L2/R2 + a per-game remap, unless the
+# layout says direct = true (bound straight to the target, per launch only).
+# Targets: up down left right a b x y l r l2 r2 l3 r3 select start.
+# Layout keys: categories = [...] and/or auto_consoles = [...] pick the games;
+# [layout.X.console.<console>] or .console."<console>:<core>" for one engine.
+#
+# To turn the feature off entirely: enabled = false
+
+enabled = true
+
+[layout.pinball]
+name = "Pinball flippers"
+categories = ["Pinball"]
+message = "Pinball controls: side click buttons = flippers"
+
+[layout.pinball.console.nes]
+# NES Pinball / Pinball Quest: control pad = left flipper, A = right flipper.
+flippers = { mouse_left = "left", mouse_right = "a" }
+
+[layout.pinball.console.snes]
+# SNES pinball games normally use the L / R shoulder buttons (please verify).
+flippers = { mouse_left = "l", mouse_right = "r" }
+
+[layout.pc]
+name = "PC Games (B4 fire, B7/B8 weapons)"
+auto_consoles = ["pc"]
+direct = true
+message = "B4 = fire   B7 / B8 = previous / next weapon"
+
+[layout.pc.console."pc:prboom"]
+# Doom / Freedoom: B4 already fires (RetroPad X). Add weapon switching:
+# B7 -> L2 (previous weapon), B8 -> R2 (next weapon).
+binds = { p1_b7 = "l2", p1_b8 = "r2" }
+
+[layout.pc.console."pc:ecwolf"]
+# Wolfenstein 3D: ECWolf fires on A (normally B2) and runs on X (B4). Swap them so
+# B4 fires like in Doom (B2 becomes run), and add B7/B8 weapon switching.
+binds = { p1_b4 = "a", p1_b2 = "x", p1_b7 = "l2", p1_b8 = "r2" }

@@ -1,0 +1,109 @@
+# ---------------------------------------------------------------------------
+# Arcadia — files that must never be published
+# ---------------------------------------------------------------------------
+# Games and ROMs are NOT distributed with Arcadia: everyone supplies their own.
+# Roms/ and Games/ have their own .gitignore (only their README, placeholder and
+# the bundled example mini-game are tracked). The rules below are a safety net
+# in case game files end up anywhere else in the tree.
+# (Genesis ".md" ROMs are covered by Roms/.gitignore — a global *.md rule would
+#  hide the documentation.)
+
+# --- ROMs, disc images, game data and emulator saves, anywhere in the repo ---
+*.nes
+*.fds
+*.unf
+*.smc
+*.sfc
+*.fig
+*.swc
+*.n64
+*.z64
+*.v64
+*.gen
+*.smd
+*.32x
+*.sms
+*.gg
+*.a26
+*.a78
+*.lnx
+*.pce
+*.gb
+*.gbc
+*.gba
+*.nds
+*.iso
+*.cue
+*.chd
+*.pbp
+*.cso
+*.wad
+*.wl1
+*.wl6
+*.sod
+*.sdm
+*.n3d
+*.dosz
+*.7z
+*.rar
+*.srm
+*.sav
+*.state
+*.state[0-9]*
+*.state.auto
+*.rtc
+*.hi
+*.nv
+
+# --- Runtime data -------------------------------------------------------------
+# Credit ledger (play history and balances) and logs
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+*.log
+logs/
+
+# --- Personal settings and library data (generated per machine) -----------------
+# Your own Web-section sites (see config/weblinks.example.toml)
+config/weblinks.toml
+config/favorites.toml
+config/saves.toml
+config/game_layouts.toml
+config/.arcadia-remaps.json
+# Built from YOUR library by scripts/categorize.py / scripts/fetch_gameinfo.py
+config/categories.toml
+config/gameinfo.json
+# Hand-written category guesses for the titles in YOUR library (optional input)
+scripts/category_guesses.toml
+# Regenerated at every start / written per launch
+config/retroarch-video.cfg
+config/retroarch-saves.cfg
+config/retroarch-session.cfg
+
+# --- Personal / working notes -----------------------------------------------------
+ARCADIA_HANDOFF.md
+TODO.md
+# Internal development log (contains machine-specific notes)
+IMPLEMENTATION.md
+
+# --- Python / tooling -------------------------------------------------------------
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Editors / OS / assistants ------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+.claude/

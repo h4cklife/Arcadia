@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arcadia"
+version = "0.1.0"
+description = "Coin-operated arcade cabinet platform for Linux (Raspberry Pi 5 and x86_64)"
+requires-python = ">=3.11"
+authors = [{ name = "Darrell Bessent" }]
+readme = "README.md"
+dependencies = []
+
+[project.optional-dependencies]
+# Front-end rendering. Not needed for creditd / tests.
+# evdev: read the arcade deck directly for the "hold P1+P2 Start" exit combo.
+ui = ["pygame>=2.5", "evdev>=1.6; sys_platform == 'linux'"]
+# USB-serial coin bridge (Arduino + DG600F). Works on a laptop or a Pi.
+serial = ["pyserial>=3.5"]
+# Raspberry Pi GPIO (hardware phases). Installed only on the Pi.
+pi = ["gpiozero>=2.0", "lgpio>=0.2"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+arcadia-creditd = "arcadia.creditd.__main__:main"
+arcadia-credit = "arcadia.cli:main"
+arcadia-ui = "arcadia.ui.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

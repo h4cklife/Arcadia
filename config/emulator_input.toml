@@ -1,0 +1,32 @@
+# Arcadia emulator (RetroArch) input map.
+# button = RetroArch key name. Regenerate the overlay after editing.
+
+trackball = true
+
+[player1]
+up = "up"
+down = "down"
+left = "left"
+right = "right"
+a = "alt"
+b = "ctrl"
+x = "shift"
+y = "space"
+l = "z"
+r = "x"
+start = "num1"
+select = "num3"
+
+[player2]
+up = "r"
+down = "f"
+left = "d"
+right = "g"
+a = "s"
+b = "a"
+x = "w"
+y = "q"
+l = "e"
+r = "["
+start = "num2"
+select = "num4"

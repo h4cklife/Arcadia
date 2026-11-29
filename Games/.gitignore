@@ -1,0 +1,10 @@
+# Arcadia does not ship games. Everything in this folder stays local, except
+# the bundled reference mini-game (Lucky Sevens, the SDK example the tests use).
+*
+!.gitignore
+!.gitkeep
+!README.md
+!example_slots/
+example_slots/*
+!example_slots/game.toml
+!example_slots/slots.py

@@ -1,0 +1,17 @@
+# Install to /etc/systemd/system/ and `systemctl enable --now arcadia-creditd`.
+# Phase 7 wires this into boot-to-cabinet. Adjust User/WorkingDirectory to match
+# your install.
+[Unit]
+Description=Arcadia credit daemon
+After=network.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/arcadia
+ExecStart=/usr/bin/env arcadia-creditd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

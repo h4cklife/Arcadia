@@ -1,0 +1,580 @@
+"""Operator screens (keyboard-only to open: the X-Arcade never sends F4/F5).
+
+* :class:`GameOptionsScreen` (F5 on a highlighted game) — that game's save mode,
+  keep-N, initials, heart, category, and every save file it has, each clearable
+  with a confirm step.
+* :class:`ConfigScreen` (F4) — per-console save defaults, every game that has
+  saves, and the categories that were guessed and need review. Enter on a game
+  opens its options panel.
+
+Navigation is by menu Action (arrows / Enter / Esc, or the deck once open):
+Up/Down move, Left/Right (or Enter) change a value, Enter on a save asks to
+delete it and a second Enter confirms. State logic is pygame-free.
+"""
+
+from __future__ import annotations
+
+import time
+
+from ..common.categories import CATEGORIES, UNCATEGORIZED
+from ..common.models import ContentKind
+from ..common.saves import (
+    DEFAULT_KEEP, MAX_KEEP, MODE_LABELS, MODES, format_age, format_playtime,
+)
+from ..hw.controls import Action
+from . import theme
+from .bootscreen import CHOICE_LABELS, CHOICES as BOOT_CHOICES, STYLE_LABELS
+from . import themes as themes_mod
+from . import idle as idle_mod
+from . import temps_view
+
+
+def _cycle(options: list, current, step: int):
+    idx = options.index(current) if current in options else 0
+    return options[(idx + step) % len(options)]
+
+
+class _RowScreen:
+    """Shared list navigation + rendering for the operator screens."""
+
+    title = ""
+
+    def __init__(self) -> None:
+        self.active = False
+        self.rows: list[tuple] = []
+        self.idx = 0
+        self.top = 0
+        self.status = ""
+        self.confirm: int | None = None
+
+    def _selectable(self, i: int) -> bool:
+        return self.rows[i][0] != "header"
+
+    def _move(self, step: int) -> None:
+        if not self.rows:
+            return
+        for _ in range(len(self.rows)):
+            self.idx = (self.idx + step) % len(self.rows)
+            if self._selectable(self.idx):
+                return
+
+    def _first_selectable(self) -> None:
+        self.idx = 0
+        if self.rows and not self._selectable(0):
+            self._move(1)
+
+    def handle(self, action: Action | None, key_name: str = ""):
+        if self.confirm is not None:
+            if action == Action.SELECT and self.confirm == self.idx:
+                self.confirm = None
+                return self._delete(self.rows[self.idx])
+            self.confirm = None
+            self.status = "delete cancelled"
+            return None
+        if action == Action.BACK or key_name in self.close_keys:
+            self.active = False
+            return ("closed", None)
+        if action == Action.UP:
+            self._move(-1)
+        elif action == Action.DOWN:
+            self._move(1)
+        elif action in (Action.LEFT, Action.RIGHT, Action.SELECT) and self.rows:
+            step = -1 if action == Action.LEFT else 1
+            return self._activate(self.rows[self.idx], step, action == Action.SELECT)
+        return None
+
+    close_keys: tuple[str, ...] = ()
+
+    def _activate(self, row, step, is_select):  # pragma: no cover - overridden
+        return None
+
+    def _delete(self, row):  # pragma: no cover - overridden
+        return None
+
+    def _ask_delete(self, what: str) -> None:
+        self.confirm = self.idx
+        self.status = f"Delete {what}?  Press Enter again to confirm (anything else cancels)"
+
+    # -- rendering ------------------------------------------------------------
+    def _row_text(self, row) -> tuple[str, str]:  # pragma: no cover - overridden
+        return "", ""
+
+    def render(self, screen, fonts, images=None) -> None:
+        big, font, small = fonts["big"], fonts["font"], fonts["small"]
+        w, h = screen.get_size()
+        screen.fill(theme.BG)
+        screen.blit(big.render(self.title, True, theme.ACCENT), (theme.MARGIN, 24))
+        sub = self._subtitle()
+        if sub:
+            screen.blit(small.render(sub, True, theme.ACCENT_DIM), (theme.MARGIN, 80))
+        top_y = 124
+        visible = max(4, (h - top_y - 100) // theme.ITEM_H)
+        self._row_pos: dict[int, tuple[int, int]] = {}
+        # Value column sits just right of the longest label (never overlapping).
+        widest = max((font.size("> " + self._row_text(r)[0])[0] for r in self.rows
+                      if r[0] != "header"), default=0)
+        value_x = theme.MARGIN + max(520, min(widest + 40, w - 560))
+        if self.idx < self.top:
+            self.top = self.idx
+        elif self.idx >= self.top + visible:
+            self.top = self.idx - visible + 1
+        for row_n, i in enumerate(range(self.top, min(len(self.rows), self.top + visible))):
+            row = self.rows[i]
+            y = top_y + row_n * theme.ITEM_H
+            label, value = self._row_text(row)
+            if row[0] == "header":
+                screen.blit(small.render(label, True, theme.ACCENT_DIM),
+                            (theme.MARGIN, y + 10))
+                continue
+            sel = i == self.idx
+            color = theme.SELECT if sel else theme.TEXT
+            if self.confirm == i:
+                color = theme.DANGER
+            screen.blit(font.render(("> " if sel else "  ") + label, True, color),
+                        (theme.MARGIN, y))
+            if value:
+                screen.blit(font.render(value, True,
+                                        theme.COIN if sel else theme.TEXT_DIM),
+                            (value_x, y))
+            self._row_pos[i] = (y, value_x + (font.size(value)[0] if value else 0))
+        self._render_extra(screen, fonts, images)
+        if self.status:
+            screen.blit(small.render(self.status, True, theme.TEXT),
+                        (theme.MARGIN, h - 70))
+        screen.blit(small.render(self.footer, True, theme.TEXT_DIM),
+                    (theme.MARGIN, h - 40))
+
+    footer = ""
+
+    def _subtitle(self) -> str:
+        return ""
+
+    def _render_extra(self, screen, fonts, images) -> None:
+        pass
+
+
+class GameOptionsScreen(_RowScreen):
+    title = "GAME OPTIONS"
+    close_keys = ("f5",)
+    footer = ("↑/↓ move   ◀/▶ or Enter: change   Enter on a save: delete (twice)   "
+              "F5/Esc: close")
+
+    def __init__(self, saves, favorites, categories, on_library_change=None,
+                 images=None, layouts=None) -> None:
+        super().__init__()
+        self.layouts = layouts          # LayoutManager (control layouts), optional
+        self.saves = saves
+        self.favorites = favorites
+        self.categories = categories
+        self.on_library_change = on_library_change or (lambda: None)
+        self.images = images
+        self.item = None
+        self.return_to = None
+
+    # -- lifecycle ------------------------------------------------------------
+    def open(self, item, return_to=None) -> None:
+        self.item = item
+        self.return_to = return_to
+        self.status = ""
+        self.confirm = None
+        self._build()
+        self._first_selectable()
+        self.top = 0
+        self.active = True
+
+    def _is_rom(self) -> bool:
+        return self.item is not None and self.item.kind == ContentKind.ROM
+
+    def _build(self) -> None:
+        rows: list[tuple] = [("header", "LIBRARY"), ("favorite",), ("category",)]
+        if self._is_rom() and self.layouts is not None:
+            rows += [("header", "CONTROLS"), ("layout",)]
+        if self._is_rom():
+            rows += [("header", "SAVES"), ("mode",)]
+            if self.saves.policy_for(self.item).mode == "multi":
+                rows.append(("keep",))
+            rows.append(("initials",))
+            slots = self.saves.slots_for(self.item)
+            rows += [("slot", s) for s in slots]
+            rows += [("other", o) for o in
+                     self.saves.store.other_saves(self.item.console, self.item.target)]
+            if slots:
+                rows.append(("clear_all", len(slots)))
+            if not slots:
+                rows.append(("header", "   (no save states yet)"))
+        keep_idx = self.idx
+        self.rows = rows
+        self.idx = min(keep_idx, len(rows) - 1)
+        if not self._selectable(self.idx):
+            self._move(1)
+
+    # -- values ----------------------------------------------------------------
+    def _override(self) -> dict:
+        return self.saves.settings.game_override(self.item.id)
+
+    def _console_policy(self):
+        return self.saves.settings.console_policy(self.item.console)
+
+    def _row_text(self, row) -> tuple[str, str]:
+        kind = row[0]
+        if kind == "header":
+            return row[1], ""
+        if kind == "favorite":
+            return "Favorite", "♥ yes" if self.item.id in self.favorites else "no"
+        if kind == "layout":
+            mgr = self.layouts
+            choice = mgr.choices.get(self.item.id)
+            if not mgr.enabled:
+                return "Control layout", "Standard (layouts turned off)"
+            if choice == "auto":
+                lay = mgr.auto_layout(self.categories.category_of(self.item.id))
+                return "Control layout", (f"Auto → {lay.name}" if lay else "Auto → Standard")
+            if choice == "standard":
+                return "Control layout", "Standard"
+            lay = mgr.layouts.get(choice)
+            return "Control layout", lay.name if lay else choice
+        if kind == "category":
+            cat = self.categories.category_of(self.item.id)
+            src = self.categories.source_of(self.item.id)
+            note = {"guess": "  (guessed — review)", "db": "  (database)",
+                    "manual": "  (set by you)"}.get(src, "")
+            return "Category", cat + note
+        if kind == "mode":
+            ov = self._override().get("mode")
+            if ov is None:
+                return "Save mode", (f"Console default "
+                                     f"({MODE_LABELS[self._console_policy().mode]})")
+            return "Save mode", MODE_LABELS[ov]
+        if kind == "keep":
+            ov = self._override().get("keep")
+            n = self.saves.policy_for(self.item).keep
+            return "Saves to keep", f"{n}" + ("" if ov is not None else "  (default)")
+        if kind == "initials":
+            ov = self._override().get("initials")
+            if ov is None:
+                return "Ask for initials", ("Console default ("
+                                            f"{'on' if self._console_policy().initials else 'off'})")
+            return "Ask for initials", "on" if ov else "off"
+        if kind == "slot":
+            s = row[1]
+            name = "Save (single)" if s.slot == 0 else f"Save {s.slot}"
+            if s.initials:
+                name += f" {s.initials}"
+            return (f"{name}  —  {format_age(s.saved_at)}",
+                    f"{format_playtime(s.playtime)}   [Enter: delete]")
+        if kind == "other":
+            return row[1].label, "[Enter: delete]"
+        if kind == "clear_all":
+            return f"Delete ALL {row[1]} save states for this game", ""
+        return "", ""
+
+    def _subtitle(self) -> str:
+        if self.item is None:
+            return ""
+        console = self.item.metadata.get("console_title", self.item.console)
+        return f"{self.item.title}   ·   {console}"
+
+    # -- actions ---------------------------------------------------------------
+    def _activate(self, row, step, is_select):
+        kind = row[0]
+        settings = self.saves.settings
+        if kind == "layout":
+            mgr = self.layouts
+            opts = ["auto", "standard", *mgr.layouts]
+            new = _cycle(opts, mgr.choices.get(self.item.id), step)
+            mgr.choices.set(self.item.id, new)
+            if new == "standard":
+                mgr.remove_remap(self.item)      # undo right away
+            self.status = f"control layout: {new} (saved; applies next launch)"
+            return None
+        if kind == "favorite":
+            now = self.favorites.toggle(self.item.id)
+            self.favorites.save()
+            self.on_library_change()
+            self.status = "added to Favorites" if now else "removed from Favorites"
+        elif kind == "category":
+            cur = self.categories.category_of(self.item.id)
+            opts = list(CATEGORIES)
+            new = _cycle(opts, cur if cur != UNCATEGORIZED else opts[-1], step)
+            self.categories.set(self.item.id, new, "manual")
+            self.categories.save()
+            self.on_library_change()
+            self.status = f"category: {new}"
+        elif kind == "mode":
+            opts = ["default", *MODES]
+            new = _cycle(opts, self._override().get("mode", "default"), step)
+            settings.set_game(self.item.id, mode=new)
+            settings.save()
+            self._build()
+        elif kind == "keep":
+            n = max(1, min(MAX_KEEP, self.saves.policy_for(self.item).keep + step))
+            settings.set_game(self.item.id, keep=n)
+            settings.save()
+        elif kind == "initials":
+            opts = ["default", True, False]
+            cur = self._override().get("initials", "default")
+            settings.set_game(self.item.id, initials=_cycle(opts, cur, step))
+            settings.save()
+        elif kind in ("slot", "other", "clear_all") and is_select:
+            what = {"slot": "this save", "other": "this file",
+                    "clear_all": "ALL save states for this game"}[kind]
+            self._ask_delete(what)
+        return None
+
+    def _delete(self, row):
+        kind = row[0]
+        if kind == "slot":
+            self.saves.store.delete_slot(row[1])
+            self._invalidate(row[1])
+            self.status = "save deleted"
+        elif kind == "other":
+            try:
+                row[1].path.unlink()
+                self.status = f"{row[1].label} deleted"
+            except OSError as exc:
+                self.status = f"could not delete: {exc}"
+        elif kind == "clear_all":
+            for s in self.saves.slots_for(self.item):
+                self.saves.store.delete_slot(s)
+                self._invalidate(s)
+            self.status = "all save states deleted"
+        self._build()
+        return None
+
+    def _invalidate(self, slot) -> None:
+        if self.images is not None:
+            self.images.invalidate(str(slot.path) + ".png")
+
+    def _render_extra(self, screen, fonts, images) -> None:
+        if not self.rows or images is None:
+            return
+        row = self.rows[self.idx]
+        if row[0] == "slot" and row[1].thumb is not None:
+            w, h = screen.get_size()
+            surf = images.get(str(row[1].thumb), (420, 320))
+            if surf is not None:
+                screen.blit(surf, surf.get_rect(topright=(w - theme.MARGIN, 124)))
+
+
+class ConfigScreen(_RowScreen):
+    title = "CONFIG"
+    close_keys = ("f4",)
+    footer = ("↑/↓ move   ◀/▶ or Enter: change   Enter on a game: its options   "
+              "F4/Esc: close")
+
+    def __init__(self, saves, categories, consoles, items_provider,
+                 boot_get=None, boot_set=None, loop_get=None, loop_set=None,
+                 themes=None, theme_get=None, theme_set=None,
+                 link_get=None, link_set=None, active_theme_get=None,
+                 idle_get=None, idle_set=None, temps_get=None, temps_set=None,
+                 units_get=None, units_set=None) -> None:
+        super().__init__()
+        self.saves = saves
+        self.categories = categories
+        self.consoles = consoles            # [(key, title)]
+        self.items_provider = items_provider  # () -> all launchable items
+        self.boot_get = boot_get            # () -> boot choice (style/random/off)
+        self.boot_set = boot_set            # (choice) -> None, persists it
+        self.loop_get = loop_get            # () -> bool: replay until a button
+        self.loop_set = loop_set            # (bool) -> None, persists it
+        self.themes = themes or {}          # key -> Theme (built-in + custom)
+        self.theme_get = theme_get          # () -> current theme key
+        self.theme_set = theme_set          # (key) -> None: applies live + persists
+        self.link_get = link_get            # () -> off|theme_follows_boot|boot_follows_theme
+        self.link_set = link_set
+        self.active_theme_get = active_theme_get  # () -> theme key on screen now
+        self.idle_get = idle_get            # () -> minutes idle before boot screen (0 off)
+        self.idle_set = idle_set            # (minutes) -> None, persists it
+        self.temps_get = temps_get          # () -> temps position (auto/top/…/off)
+        self.temps_set = temps_set
+        self.units_get = units_get          # () -> "F" | "C"
+        self.units_set = units_set
+
+    def open(self, keep_position: bool = False) -> None:
+        self.status = ""
+        self.confirm = None
+        self._build()
+        if not keep_position:
+            self._first_selectable()
+            self.top = 0
+        self.active = True
+
+    def _build(self) -> None:
+        rows: list[tuple] = []
+        if self.theme_get is not None and self.themes:
+            rows += [("header", "APPEARANCE"), ("theme",)]
+            if self.link_get is not None:
+                rows.append(("link",))
+        if self.temps_get is not None:
+            rows += [("header", "SCREEN TEMPERATURES (CPU / GPU / SSD)"), ("temps_pos",)]
+            if self.units_get is not None:
+                rows.append(("temps_units",))
+        if self.boot_get is not None:
+            rows += [("header", "BOOT SCREEN"), ("boot",)]
+            if self.loop_get is not None:
+                rows.append(("boot_loop",))
+            if self.idle_get is not None:
+                rows.append(("idle_boot",))
+            rows.append(("boot_preview",))
+        rows.append(("header", "SAVE DEFAULTS PER CONSOLE"))
+        for key, title in self.consoles:
+            rows += [("cmode", key, title), ("ckeep", key, title),
+                     ("cinit", key, title)]
+        items = list(self.items_provider())
+        with_saves = []
+        for it in items:
+            if it.kind != ContentKind.ROM:
+                continue
+            slots = self.saves.slots_for(it)
+            if slots:
+                with_saves.append((max(s.saved_at for s in slots), it, len(slots)))
+        with_saves.sort(key=lambda t: t[0], reverse=True)
+        rows.append(("header", f"GAMES WITH SAVES ({len(with_saves)})"))
+        rows += [("game", it, n, when) for when, it, n in with_saves]
+        by_id = {it.id: it for it in items}
+        review = [by_id[i] for i in self.categories.needs_review() if i in by_id]
+        review += [it for it in items
+                   if self.categories.category_of(it.id) == UNCATEGORIZED]
+        rows.append(("header", "CATEGORIES TO REVIEW — guessed by title or "
+                               f"uncategorized ({len(review)})"))
+        rows += [("review", it) for it in review]
+        self.rows = rows
+        self.idx = min(self.idx, len(rows) - 1)
+        if not self._selectable(self.idx):
+            self._move(1)
+
+    def _row_text(self, row) -> tuple[str, str]:
+        kind = row[0]
+        if kind == "header":
+            return row[1], ""
+        if kind == "theme":
+            key = self._shown_theme_key()
+            t = self.themes.get(key)
+            name = t.name if t else key
+            if self._link() == "theme_follows_boot":
+                name += "  (following the boot animation)"
+            return "Interface theme", name
+        if kind == "link":
+            return "Link theme & boot animation", themes_mod.LINK_LABELS.get(self._link(), "?")
+        if kind == "boot":
+            if self._link() == "boot_follows_theme":
+                t = self.themes.get(self.theme_get())
+                if t is not None:
+                    names = " / ".join(STYLE_LABELS.get(b, b)
+                                       for b in themes_mod.boots_for_theme(t))
+                    return "Boot animation", f"follows theme → {names}"
+            return "Boot animation", CHOICE_LABELS.get(self.boot_get(), "?")
+        if kind == "boot_loop":
+            return "Boot animation plays", ("until a button is pressed" if self.loop_get()
+                                            else "once")
+        if kind == "idle_boot":
+            return "Return to boot screen", idle_mod.idle_label(self.idle_get())
+        if kind == "temps_pos":
+            return "Show temperatures", temps_view.POSITION_LABELS.get(self.temps_get(), "?")
+        if kind == "temps_units":
+            return "Units", "°F (Fahrenheit)" if self.units_get() == "F" else "°C (Celsius)"
+        if kind == "boot_preview":
+            return "Preview boot animation  [Enter]", ""
+        if kind in ("cmode", "ckeep", "cinit"):
+            pol = self.saves.settings.console_policy(row[1])
+            if kind == "cmode":
+                return f"{row[2]}: save mode", MODE_LABELS[pol.mode]
+            if kind == "ckeep":
+                return f"{row[2]}: saves to keep (multiple)", str(pol.keep)
+            return f"{row[2]}: ask for initials", "on" if pol.initials else "off"
+        if kind == "game":
+            it = row[1]
+            console = it.metadata.get("console_title", it.console)
+            return f"{it.title}  ({console})", f"{row[2]} saved  ·  {format_age(row[3])}"
+        if kind == "review":
+            return row[1].title, self.categories.category_of(row[1].id)
+        return "", ""
+
+    def _subtitle(self) -> str:
+        return time.strftime("Settings are saved as you change them  ·  %a %d %b %H:%M")
+
+    def _link(self) -> str:
+        return self.link_get() if self.link_get is not None else "off"
+
+    def _shown_theme_key(self) -> str:
+        """The theme actually on screen (may come from the boot animation)."""
+        if self.active_theme_get is not None:
+            return self.active_theme_get()
+        return self.theme_get()
+
+    def _render_extra(self, screen, fonts, images) -> None:
+        """Colour swatch strip next to the theme name."""
+        import pygame
+        for i, row in enumerate(self.rows):
+            if row[0] != "theme" or i not in getattr(self, "_row_pos", {}):
+                continue
+            t = self.themes.get(self._shown_theme_key())
+            if t is None:
+                return
+            y, x = self._row_pos[i]
+            size = theme.ITEM_H - 16
+            x += 24
+            for c in themes_mod.swatch(t):
+                pygame.draw.rect(screen, c, (x, y + 4, size, size), border_radius=4)
+                pygame.draw.rect(screen, theme.TEXT_DIM, (x, y + 4, size, size), 1,
+                                 border_radius=4)
+                x += size + 8
+
+    def _activate(self, row, step, is_select):
+        kind = row[0]
+        settings = self.saves.settings
+        if kind == "theme":
+            keys = list(self.themes)
+            new = _cycle(keys, self.theme_get(), step)
+            self.theme_set(new)
+            self.status = f"theme: {self.themes[new].name} (saved)"
+            return None
+        if kind == "link":
+            new = _cycle(list(themes_mod.LINKS), self._link(), step)
+            self.link_set(new)
+            self.status = f"link: {themes_mod.LINK_LABELS[new]} (saved)"
+            return None
+        if kind == "boot":
+            new = _cycle(list(BOOT_CHOICES), self.boot_get(), step)
+            self.boot_set(new)
+            self.status = f"boot animation: {CHOICE_LABELS[new]} (saved)"
+        elif kind == "boot_loop":
+            self.loop_set(not self.loop_get())
+            self.status = ("boot animation replays until a button is pressed (saved)"
+                           if self.loop_get() else "boot animation plays once (saved)")
+        elif kind == "temps_pos":
+            new = _cycle(list(temps_view.POSITIONS), self.temps_get(), step)
+            self.temps_set(new)
+            self.status = f"temperatures: {temps_view.POSITION_LABELS[new]} (saved)"
+        elif kind == "temps_units":
+            new = _cycle(list(temps_view.UNITS), self.units_get(), step)
+            self.units_set(new)
+            self.status = f"temperature units: °{new} (saved)"
+        elif kind == "idle_boot":
+            new = idle_mod.next_choice(self.idle_get(), step)
+            self.idle_set(new)
+            self.status = f"return to boot screen: {idle_mod.idle_label(new)} (saved)"
+        elif kind == "boot_preview" and is_select:
+            if self._link() == "boot_follows_theme":
+                t = self.themes.get(self.theme_get())
+                if t is not None:
+                    return ("preview_boot", themes_mod.boot_for_theme(t))
+            return ("preview_boot", self.boot_get())
+        elif kind == "cmode":
+            pol = settings.console_policy(row[1])
+            settings.set_console(row[1], mode=_cycle(list(MODES), pol.mode, step))
+            settings.save()
+        elif kind == "ckeep":
+            pol = settings.console_policy(row[1])
+            settings.set_console(row[1], keep=max(1, min(MAX_KEEP, pol.keep + step)))
+            settings.save()
+        elif kind == "cinit":
+            pol = settings.console_policy(row[1])
+            settings.set_console(row[1], initials=not pol.initials)
+            settings.save()
+        elif kind in ("game", "review") and is_select:
+            return ("open_game", row[1])
+        return None
+
+
+__all__ = ["GameOptionsScreen", "ConfigScreen", "DEFAULT_KEEP"]

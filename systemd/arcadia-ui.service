@@ -1,0 +1,17 @@
+# Boot-to-cabinet front-end (Phase 7). Requires a display/session; the exact
+# target (X/Wayland/kiosk) is finalised during Phase 7 cabinet integration.
+[Unit]
+Description=Arcadia front-end
+After=arcadia-creditd.service
+Requires=arcadia-creditd.service
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/arcadia
+ExecStart=/usr/bin/env arcadia-ui
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target

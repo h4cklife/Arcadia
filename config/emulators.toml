@@ -1,0 +1,126 @@
+# How each console's ROMs are launched. Platform-agnostic: works on a
+# Raspberry Pi 5 or an x86 Linux laptop. Nothing here is hardware-specific
+# beyond the core search paths, which are a list so the same file works on both.
+#
+# The front-end maps a ROM's console (its Roms/<console> subfolder name) to one
+# of these [console.*] entries. A ROM launches one of two ways:
+#   1. libretro core via RetroArch (default): set `core`; the launcher finds
+#      `<dir>/<core>_libretro.so` by searching `libretro_dirs` in order, then
+#      runs `<retroarch> -L <found-core> <rom>`.
+#   2. standalone emulator: set `cmd` (argv list); "{rom}" is substituted.
+#
+# Set `enabled = false` to grey a console out (e.g. hardware can't run it).
+
+[defaults]
+retroarch = "retroarch"
+# Extra args passed to every RetroArch launch. "-f" = fullscreen. The video
+# overlay below makes that a *windowed* (borderless) fullscreen fitted to one
+# monitor — fills the screen, works on WSLg (exclusive fullscreen doesn't), and
+# fits a single monitor on a multi-head desktop. Remove "-f" to run windowed.
+retroarch_args = ["-f"]
+# Overlays applied with --appendconfig (your retroarch.cfg is never modified):
+#   video — fullscreen + monitor, regenerated from [ui] display_index at startup.
+#   input — player bindings, written by the F1 Controls / F3 Deck screens.
+video_appendconfig = "retroarch-video.cfg"
+appendconfig = "retroarch-input.cfg"
+# Searched in order; first existing "<dir>/<core>_libretro.so" wins. Covers
+# Raspberry Pi OS, Debian/Ubuntu x86_64, Fedora, and RetroArch's own user dir.
+libretro_dirs = [
+    "/usr/lib/aarch64-linux-gnu/libretro",   # Raspberry Pi OS (64-bit)
+    "/usr/lib/x86_64-linux-gnu/libretro",    # Debian/Ubuntu x86_64
+    "/usr/lib/libretro",                      # Fedora / generic
+    "/opt/retropie/libretrocores",            # RetroPie (per-core subdirs)
+    "~/.config/retroarch/cores",              # RetroArch-installed cores
+]
+
+[console.nes]
+title = "Nintendo Entertainment System"
+# .zip is allowed on cartridge consoles: RetroArch auto-extracts a single-ROM
+# zip before handing it to the core.
+extensions = [".nes", ".fds", ".zip"]
+# nestopia: apt-installable on Debian/Ubuntu/Kali and Raspberry Pi OS
+#   (sudo apt install libretro-nestopia). fceumm also works if you prefer it
+#   via RetroArch's Online Updater > Core Downloader.
+core = "nestopia"
+enabled = true
+
+[console.snes]
+title = "Super Nintendo"
+extensions = [".smc", ".sfc", ".zip"]
+# Install: sudo apt install libretro-snes9x   (-> snes9x_libretro.so)
+core = "snes9x"
+enabled = true
+
+[console.n64]
+title = "Nintendo 64"
+extensions = [".n64", ".z64", ".v64", ".zip"]
+# Not in every distro's apt (e.g. Kali). Install via RetroArch > Online Updater
+# > Core Downloader > Nintendo 64 > Mupen64Plus-Next, or (where packaged)
+# sudo apt install libretro-mupen64plus-next   (-> mupen64plus_next_libretro.so)
+core = "mupen64plus_next"
+enabled = true
+notes = "Performance varies by title on Pi 5; comfortable on a laptop."
+
+[console.genesis]
+title = "Sega Genesis / Mega Drive"
+extensions = [".md", ".gen", ".smd", ".bin", ".zip"]
+# Install: sudo apt install libretro-genesisplusgx  (-> genesis_plus_gx_libretro.so)
+core = "genesis_plus_gx"
+enabled = true
+
+[console.atari2600]
+title = "Atari 2600"
+extensions = [".a26", ".bin", ".zip"]
+# stella: current maintained core, from RetroArch's Online Updater or the
+# libretro buildbot (not packaged in every distro's apt). stella2014 is a
+# legacy fork if you need the older one.
+core = "stella"
+enabled = true
+
+[console.arcade]
+title = "Arcade (MAME)"
+# MAME/FBNeo romsets are ZIP files named by the game's short name
+# (e.g. pacman.zip, arkanoid.zip). Extracted folders are not loaded — zip them.
+extensions = [".zip", ".7z"]
+# mame2003_plus: broad compatibility with older romsets. Install via RetroArch's
+# Online Updater > Core Downloader, or the libretro buildbot. fbneo is a stricter,
+# more modern alternative.
+core = "mame2003_plus"
+enabled = true
+notes = "Arcade romsets are version-matched to the core; a set from a different MAME version may not load. mame2003_plus expects ~MAME 0.78-era sets."
+
+[console.pc]
+title = "PC Games"
+# Older PC / DOS games. One console, several engines, picked by file type:
+#   .wad            -> PrBoom      (Doom, Doom II, Freedoom; needs prboom.wad in
+#                                   RetroArch's system folder)
+#   .wl1/.wl6/.sod… -> ECWolf      (Wolfenstein 3D / Spear of Destiny; needs
+#                                   ecwolf.pk3 in RetroArch's system folder)
+#   .zip/.dosz      -> DOSBox Pure (any other DOS game: one zip per game)
+# All three come from the libretro buildbot (install.sh / scripts/fetch_cores.py);
+# the game data from scripts/fetch_pc_games.py. Wolfenstein's data is several
+# files, so a game can be a folder: Roms/pc/<Game name>/ — it launches
+# "<Game name>.<ext>" if present (unique save names), else the first file
+# matching folder_launch.
+extensions = [".wad", ".wl1", ".wl6", ".sod", ".sdm", ".n3d", ".zip", ".dosz"]
+core = "dosbox_pure"
+cores = { ".wad" = "prboom", ".wl1" = "ecwolf", ".wl6" = "ecwolf", ".sod" = "ecwolf", ".sdm" = "ecwolf", ".n3d" = "ecwolf" }
+folder_launch = ["vswap.wl6", "vswap.sod", "vswap.sdm", "vswap.n3d", "vswap.wl1", "*.wad", "*.dosz", "*.zip"]
+enabled = true
+
+[console.psx]
+title = "PlayStation"
+extensions = [".cue", ".chd", ".pbp", ".bin"]
+core = "pcsx_rearmed"
+enabled = true
+notes = "Needs a PSX BIOS placed where RetroArch expects it."
+
+[console.ps2]
+title = "PlayStation 2"
+extensions = [".iso", ".chd"]
+# PS2 is realistic on an x86 laptop with native PCSX2 (set cmd below and
+# enabled=true). On a Pi 5 there is no mature ARM core, so leave disabled.
+# x86 laptop example:  cmd = ["PCSX2-Qt", "{rom}"]
+cmd = ["PCSX2-Qt", "{rom}"]
+enabled = false
+notes = "Enable on an x86 laptop with PCSX2 installed; leave off on Pi 5."

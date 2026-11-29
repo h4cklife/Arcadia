@@ -1,0 +1,11 @@
+# Example Web-section links. Copy to config/weblinks.toml and edit:
+#   cp config/weblinks.example.toml config/weblinks.toml
+# (config/weblinks.toml is personal and not committed.)
+#
+# cost_policy: "free" or "per_play" (with cost = <credits>).
+
+[[link]]
+id = "example"
+title = "Example Site"
+url = "https://example.com"
+cost_policy = "free"

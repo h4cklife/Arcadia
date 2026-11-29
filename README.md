@@ -1,0 +1,467 @@
+<div align="center">
+
+# Arcadia
+
+**A coin-operated arcade cabinet platform for Linux** — boots into a custom
+front-end where players insert coins, build a credit balance and launch emulated
+console and arcade games, classic PC games, built-in mini-games and web links.
+
+![Version](https://img.shields.io/badge/version-0.1.0-blue)
+![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Linux-FCC624?logo=linux&logoColor=black)
+![Raspberry Pi 5](https://img.shields.io/badge/Raspberry%20Pi%205-and%20x86__64-A22846?logo=raspberrypi&logoColor=white)
+![pygame](https://img.shields.io/badge/UI-pygame-2EA44F?logo=python&logoColor=white)
+![RetroArch](https://img.shields.io/badge/emulation-RetroArch-000000?logo=retroarch&logoColor=white)
+![SQLite](https://img.shields.io/badge/ledger-SQLite-003B57?logo=sqlite&logoColor=white)
+![Arduino](https://img.shields.io/badge/coin%20acceptor-Arduino-00878F?logo=arduino&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-pytest-0A9EDC?logo=pytest&logoColor=white)
+
+</div>
+
+---
+
+## Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Install](#install)
+- [Run](#run)
+- [Adding games](#adding-games)
+- [Using Arcadia](#using-arcadia)
+- [Look and feel](#look-and-feel)
+- [Saves, details and categories](#saves-details-and-categories)
+- [Emulators](#emulators)
+- [Arcade deck and controls](#arcade-deck-and-controls)
+- [Credits and the coin acceptor](#credits-and-the-coin-acceptor)
+- [Configuration](#configuration)
+- [Development](#development)
+- [Legal](#legal)
+
+## Features
+
+- 🪙 **Credits** — a crash-safe SQLite ledger (`creditd`) with a local socket
+  API; real coins through a USB-serial coin acceptor (Arduino + DG600F) or a mock
+  for development. Shown as currency or abstract credits.
+- 🎮 **Emulated games** — NES, SNES, N64, Genesis, Atari 2600, arcade (MAME),
+  PlayStation and more through RetroArch, one folder per console.
+- 🖥️ **PC games** — Doom, Freedoom, Wolfenstein 3D and DOS games; the installer
+  adds the free shareware episodes and Freedoom.
+- 🎰 **Mini-game SDK** — write your own games in Python with shared screen,
+  input and credit hooks (example: *Lucky Sevens*, a 3-reel slot).
+- 🌐 **Web section** — open sites in a kiosk browser.
+- ⭐ **Favorites and categories** — heart games and browse by genre, without
+  moving files.
+- 💾 **Save system** — per game: off, single save or multiple saves with a
+  picker (screenshot, date, play time, optional initials).
+- 📋 **Game details** — year, publisher, players, rating, series, play stats and
+  arcade descriptions next to the box art.
+- 🎨 **22 interface themes** and **14 animated boot screens**, optionally linked,
+  with an idle "attract mode" that returns to the boot screen.
+- 🕹️ **Arcade deck support** — X-Arcade profile, calibration, a hold-to-exit
+  combo, pinball flippers on the side buttons and a PC-games layout.
+- 🌡️ **Temperatures** — CPU, GPU and SSD readout on the menu and settings
+  screens.
+- 🧰 **One-step installer** for apt-based Linux, with an optional
+  boot-to-cabinet systemd setup.
+
+## Requirements
+
+- An **apt-based Linux** — Raspberry Pi OS, Debian, Ubuntu or Kali — on a
+  **Raspberry Pi 5** or an **x86_64** PC, with a display (X11).
+- Python **3.11+**, **RetroArch** (installed by `install.sh`).
+- Optional: an arcade deck such as the **X-Arcade** (USB keyboard + mouse), a
+  **DG600F** coin acceptor with an Arduino bridge, a browser for the Web section.
+
+## Install
+
+Clone this repository, then from its folder:
+
+```bash
+./install.sh                 # add --with-service for boot-to-cabinet autostart
+```
+
+The installer is idempotent (safe to re-run). It installs the OS packages, a
+virtualenv with the Python dependencies, the RetroArch cores that aren't packaged
+by your distro, the free PC games, and runs the test suite. Useful options:
+
+| Option | Effect |
+|---|---|
+| `--no-os` | skip apt; just the virtualenv, Python deps and cores |
+| `--with-browser` | also install Chromium for the Web section |
+| `--with-service` | install the boot-to-cabinet systemd units |
+| `--no-pc-games` | don't download the free PC games (engines still installed) |
+| `--harden` / `--no-harden` | apply / never offer the desktop-shortcut hardening |
+| `--skip-tests` | don't run pytest at the end |
+
+See [INSTALL.md](INSTALL.md) for a manual walkthrough and other distros.
+
+<details><summary>Manual (just the Python side)</summary>
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e '.[ui,serial,dev]'   # add ,pi on a Raspberry Pi
+```
+</details>
+
+## Run
+
+```bash
+bash scripts/run_ui.sh      # the front-end (starts its own credit daemon)
+```
+
+Credit daemon and CLI only (no display needed):
+
+```bash
+bash scripts/demo.sh        # scripted demo
+arcadia-creditd &           # or by hand: start the daemon
+arcadia-credit balance
+arcadia-credit insert 25    # simulate a quarter (25 pulses)
+arcadia-credit ledger
+```
+
+## Adding games
+
+Arcadia ships **no ROMs or commercial games** — use games you own. Put ROMs in
+`Roms/<console>/` (see [Roms/README.md](Roms/README.md) for folder names) and
+restart Arcadia. Covers can sit next to a ROM (`<rom name>.png`) or in a
+`boxart/` subfolder, or be downloaded (see [Artwork](#artwork)).
+
+- **Arcade (MAME):** one zip per romset, named by its MAME short name
+  (`pacman.zip`). Romsets are version-matched to the core — `mame2003_plus`
+  expects MAME 0.78-era sets.
+- **Zipped cartridge ROMs** work too; RetroArch extracts single-ROM zips.
+- **Test ROM:** `scripts/fetch_test_roms.sh` adds the GPL *240p Test Suite* to
+  `Roms/nes/` to check your setup.
+- **Mini-games:** one folder per game in `Games/` with a `game.toml` manifest.
+
+### PC games (Doom, Wolfenstein 3D, DOS)
+
+**Roms → PC Games** uses three engines, picked by file type:
+
+| Files | Engine | Games |
+|---|---|---|
+| `.wad` | PrBoom | Doom, Doom II, Freedoom |
+| `.wl1` `.wl6` `.sod` `.sdm` `.n3d` | ECWolf | Wolfenstein 3D, Spear of Destiny |
+| `.zip` `.dosz` | DOSBox Pure | other DOS games (one zip per game) |
+
+`./install.sh` (or `.venv/bin/python scripts/fetch_pc_games.py`) installs, each
+verified by checksum, the freely distributable **Doom shareware** (v1.9),
+**Freedoom: Phase 1 + 2** and **Wolfenstein 3D shareware** (v1.4), plus the
+engines' support files (`prboom.wad`, `ecwolf.pk3`) in RetroArch's system folder.
+
+**Full games** bought on GOG or Steam — only the data files are needed:
+
+1. *GOG* installers unpack on Linux with `innoextract -e -d ~/gog setup_*.exe`
+   (installed by `install.sh`); *Steam* games are under
+   `~/.local/share/Steam/steamapps/common/`.
+2. **Doom:** copy `DOOM.WAD` → `Roms/pc/doom.wad`, `DOOM2.WAD` → `Roms/pc/doom2.wad`.
+3. **Wolfenstein 3D:** copy the six `*.WL6` files into `Roms/pc/Wolfenstein 3D/`,
+   then add a launch file named after the folder:
+   `cd "Roms/pc/Wolfenstein 3D" && ln -s VSWAP.WL6 "Wolfenstein 3D.wl6"`
+   (a folder is one game; the named file keeps its saves separate).
+4. **Other DOS games:** zip the game's files, e.g. `Roms/pc/Commander Keen.zip`.
+
+## Using Arcadia
+
+Tabs: **Favorites · Categories · Roms · Games · Web**. Favorites and Categories
+point at games by id, so a game stays in its console folder and also appears
+hearted or in its genre folder.
+
+| Key | Action |
+|---|---|
+| Arrows | navigate (◀ / ▶ switch tabs) |
+| Enter | play / open |
+| Esc | back |
+| Space (deck: P1 B3) | heart a game (Favorites) |
+| `/` | type-to-search |
+| A–Z | jump to a letter |
+| C | insert a test coin (`[general] test_coin_pulses`) |
+| F1 | controls: view and rebind menu and emulator keys |
+| F2 | download box art / console logos |
+| F3 | arcade deck: identify, calibrate, apply |
+| F4 | configuration (themes, boot screen, temperatures, save defaults…) |
+| F5 | options for the highlighted game (favorite, category, controls, saves) |
+| F11 | fullscreen ↔ window |
+| Q | quit |
+
+F1–F5 are keyboard-only operator screens; players on the deck can't open them.
+
+**Exit a game:** Esc, Esc (RetroArch), or on the deck **hold P1 Start + P2 Start
+for 1.5 s** — see [Exit combo](#exit-a-game-from-the-deck).
+
+**Window:** borderless fullscreen by default (`[ui] fullscreen_mode` =
+`borderless` / `exclusive` / `windowed`, or `--windowed`). On multi-monitor
+setups `[ui] display_index` (or `--display N`) picks the screen. When a game
+quits, Arcadia brings itself back to the front and takes keyboard focus back
+(X11, via `xdotool` / `wmctrl`).
+
+## Look and feel
+
+### Interface themes
+
+22 colour schemes, switched live in **F4 → Appearance → Interface theme** or with
+`[ui] theme` in `config/arcadia.toml`:
+
+| Theme | Look | | Theme | Look |
+|---|---|---|---|---|
+| `classic` *(default)* | navy, teal, amber | | `bubblegum` | plum, hot pink, yellow |
+| `terminal` | green-screen terminal | | `sunset` | dark brown, orange, pink |
+| `amber` | 80s amber monochrome | | `lemon` | **light** yellow, red, blue |
+| `synthwave` | purple, hot pink, cyan | | `purplehaze` | violet, lilac, mint |
+| `cyberpunk` | black, neon yellow, cyan | | `lagoon` | teal, aqua, gold |
+| `dos` | DOS blue, white, yellow | | `miami` | dark teal, hot pink, yellow |
+| `handheld` | pea-green handheld | | `vaporwave` | pastel pink and cyan |
+| `home8bit` | indigo 8-bit computer | | `hotline` | magenta, yellow, cyan |
+| `redalert` | black and blood red | | `toxic` | black, acid lime, pink |
+| `arctic` | dark slate, ice blue | | `pumpkin` | purple and orange |
+| | | | `creamsicle` | **light** cream, orange, teal |
+| | | | `cottoncandy` | **light** pink, purple, teal |
+
+Add your own in `config/themes.toml` (hex colours; missing colours fall back to
+Classic). Every theme is checked for readable contrast.
+
+**Link theme and boot animation** (F4 → Appearance, or `[ui] theme_link`):
+`theme_follows_boot` (the interface takes a matching theme for the animation that
+was playing — never the same one twice in a row), `boot_follows_theme`, or `off`.
+
+### Boot animation and attract mode
+
+Arcadia opens with an animated boot screen that **replays until a button is
+pressed** (`[ui] boot_loop`). Pick it in **F4 → Boot animation** (Enter on
+*Preview* plays it) or `[ui] boot_style`; `random` picks a new one each replay.
+Everything is drawn in code, sharp at any resolution.
+
+| Style | Look |
+|---|---|
+| `hacker` *(default)* | CRT power-on, code rain, boot log, RGB-glitched title |
+| `neon` | synthwave sunset, moving grid, flickering neon title |
+| `arcade` | warp starfield, pixel title, HIGH SCORE / INSERT COIN |
+| `mix` | synthwave world + glitch title + terminal credit |
+| `vector` | phosphor wireframe tunnel, beam-traced title |
+| `bios` | PC power-on self-test → `C:\> ARCADIA.EXE` → ANSI block art |
+| `hud` | amber intrusion HUD: radar, hex dump, target lock |
+| `loader` | 8-bit tape loader with raster bars |
+| `matrix` | code rain; the title decodes letter by letter |
+| `scope` | oscilloscope beam scanning the title |
+| `bbs` | dial-up modem → BBS login → ANSI art |
+| `terrain` | wireframe landscape flyover, chrome title |
+| `vhs` | NO SIGNAL snow → tracking roll → PLAY ▶ |
+| `cracktro` | demoscene copper bars, bouncing logo, sine scroller |
+| `random` / `off` | a different style every time / no boot screen |
+
+**Attract mode:** after a few minutes with no input on the menu (default 3),
+Arcadia returns to the looping boot screen; any button brings the menu back.
+Never during a game or while F1–F5 is open. Set it in **F4 → Boot screen →
+Return to boot screen** (Off, 1–30 minutes) or `[ui] idle_boot_minutes`.
+
+### Screen temperatures
+
+The menu and F4 / F5 screens show `CPU · GPU · SSD` temperatures, updated every
+5 seconds — **amber** when warm, **red** when hot:
+
+| | warm | hot |
+|---|---|---|
+| CPU | 75 °C | 85 °C |
+| GPU | 75 °C | 83 °C |
+| SSD (hottest drive) | 65 °C | 75 °C |
+
+**F4 → Screen temperatures** (or `[ui] temps_position` / `temps_units`): *Auto*
+(bottom right if it fits beside the help line, otherwise the top bar), *Top bar*,
+*Under the credits*, *Bottom right* or *Off*; °F or °C. Sources: the CPU package
+sensor (Intel `coretemp` / AMD `k10temp`), NVIDIA (`nvidia-smi`) or AMD GPUs, and
+NVMe / SATA drives. Missing sensors are simply hidden; readings pause during games.
+
+### Artwork
+
+```bash
+python scripts/fetch_console_art.py             # console logos -> assets/consoles/
+python scripts/fetch_boxart.py --console nes --dry-run   # preview matches
+python scripts/fetch_boxart.py                  # covers -> Roms/<console>/boxart/
+```
+
+Box art comes from libretro-thumbnails, matched by normalized title; or press
+**F2** in the app to download per console with covers appearing live.
+`config/overrides.toml` renames any game or console, or points it at another image.
+
+## Saves, details and categories
+
+### Saves
+
+| Mode | What happens | Default for |
+|---|---|---|
+| **Off** | nothing saved or loaded | Arcade (MAME keeps hi-scores itself) |
+| **Single save** | one save, overwritten each time you quit | NES, SNES, N64, 2600 |
+| **Multiple saves** | a new save each time, keeping the newest N (default 5) | — |
+
+Per-console defaults in F4, per-game overrides in F5. Quitting saves
+automatically; the next launch offers **Continue / Start fresh** or a **save
+picker** (screenshot, date, play time, optional 3-letter initials). F5 lists and
+deletes a game's saves (save states, battery saves, MAME high scores).
+Arcadia never edits your `retroarch.cfg`: it applies small per-launch overlays.
+
+### Game details
+
+```bash
+.venv/bin/python scripts/fetch_gameinfo.py --dry-run   # report coverage
+.venv/bin/python scripts/fetch_gameinfo.py             # write config/gameinfo.json
+```
+
+Year, publisher, developer, players, category, age rating, series, your play
+stats and save count, plus arcade descriptions from MAME's `history.dat`. Console
+details come from the libretro-database. Re-run after adding ROMs.
+
+### Categories
+
+```bash
+.venv/bin/python scripts/categorize.py --dry-run   # report
+.venv/bin/python scripts/categorize.py             # write config/categories.toml
+```
+
+Arcade romsets are matched against MAME's `catver.ini`, console ROMs against the
+libretro-database genres (by checksum, then title), then an optional
+`scripts/category_guesses.toml` of your own. Guessed and uncategorized games are
+listed in **F4 → Categories to review**; change any game with F5. Your choices are
+never overwritten by a re-run.
+
+## Emulators
+
+RetroArch needs a **core** per console. `install.sh` installs the packaged ones
+and downloads the rest (`scripts/fetch_cores.py`) into `~/.config/retroarch/cores/`:
+
+| Console | Core |
+|---|---|
+| NES | `nestopia` (apt: `libretro-nestopia`) |
+| SNES | `snes9x` (apt: `libretro-snes9x`) |
+| Genesis | `genesis_plus_gx` (apt: `libretro-genesisplusgx`) |
+| N64 | `mupen64plus_next` |
+| Atari 2600 | `stella` |
+| Arcade | `mame2003_plus` |
+| PC: Doom / Freedoom | `prboom` |
+| PC: Wolfenstein 3D | `ecwolf` |
+| PC: DOS | `dosbox_pure` |
+| PlayStation | `pcsx_rearmed` — not installed automatically: RetroArch → Online Updater; needs a BIOS |
+
+Cores are searched in the usual x86_64 and ARM locations; a missing core is
+reported by name and the play credit is refunded. Adjust consoles, extensions and
+cores in `config/emulators.toml`. Games launch in borderless fullscreen on the
+chosen monitor; RetroArch hotkeys that collide with deck keys are disabled per
+launch.
+
+## Arcade deck and controls
+
+### Arcade deck
+
+A deck like the **X-Arcade Tankstick** is a USB keyboard + mouse, so it works
+without drivers. `config/deck.toml` selects a profile (`xarcade` by default): the
+P1 stick navigates, **P1 B1 / Start** selects, **P1 B2** goes back, and the coin
+buttons insert coins. **F3** opens the deck screen:
+
+- **Identify** — shows which control each key press is.
+- **Calibrate** — press a real button to record the key it sends.
+- **Apply** — writes the RetroArch overlay (P1 + P2 sticks, buttons, trackball).
+
+**F1** shows and rebinds Arcadia's menu keys (`config/controls.toml`) and the
+emulator's player buttons (`config/emulator_input.toml` → overlay applied at launch).
+
+### Exit a game from the deck
+
+**Hold P1 Start + P2 Start for 1.5 seconds** to quit the running game ("Hold to
+exit…" appears while you hold). It quits exactly like Esc, Esc, so saves are
+kept; a quick press of both Starts does nothing. Change the hold time or turn it
+off on the **F3** screen or in `[exit]` of `config/deck.toml`. Requires the
+`evdev` package and your user in the `input` group (both handled by `install.sh`;
+log out and back in once).
+
+### Per-game control layouts
+
+Defined in `config/control_layouts.toml`, applied per launch only (your RetroArch
+settings are never changed). Per game: **F5 → Control layout** (Auto / Standard /
+a layout).
+
+- **Pinball** — the deck's two side **mouse-click** buttons become the flippers
+  for games in the Pinball category (NES: D-pad Left / A; SNES: L / R). They are
+  added as extra bindings, so every other button keeps working.
+- **PC games** — B4 fires and B7 / B8 switch weapons in Doom and Wolfenstein 3D:
+
+| Deck | Doom / Freedoom | Wolfenstein 3D |
+|---|---|---|
+| Stick | move / turn | move / turn |
+| **B4** | **fire** | **fire** |
+| **B7 / B8** | **previous / next weapon** | **previous / next weapon** |
+| B1 | strafe (hold) | use / open |
+| B2 | use / open | run (hold) |
+| B3 | run (hold) | show status |
+| B5 / B6 | strafe left / right | strafe left / right |
+| Select | automap | automap |
+| Start | game menu | game menu |
+
+### Cabinet hardening
+
+Deck buttons send Ctrl / Alt / Shift and the stick sends arrows, so play can
+trigger desktop shortcuts (Ctrl+Alt+Arrow switches workspaces on most desktops).
+`install.sh` offers to fix this on XFCE and GNOME, or run it yourself:
+
+```bash
+./scripts/harden_cabinet.sh        # disable the colliding shortcuts (no sudo)
+./scripts/harden_cabinet.sh --vt   # also block Ctrl+Alt+Fn console switching (sudo)
+```
+
+## Credits and the coin acceptor
+
+`creditd` keeps an append-only SQLite ledger; the UI starts an embedded daemon
+when none is running. `config/arcadia.toml` sets the credit unit and display,
+the coin → credit map, play costs and the `[coin_acceptor]` backend:
+
+- `mock` — development; insert coins with **C** or `arcadia-credit insert`.
+- `serial` — a **DG600F** through an **Arduino** USB-serial bridge. Firmware and
+  wiring guide in [firmware/](firmware/README.md); bring-up tool
+  `scripts/coin_test.py`. An unplugged acceptor is reported once and picked up
+  automatically when connected.
+
+## Configuration
+
+| File | Purpose |
+|---|---|
+| `config/arcadia.toml` | credits, coins, paths, play costs, coin acceptor, `[ui]` settings |
+| `config/emulators.toml` | consoles → RetroArch cores / extensions |
+| `config/controls.toml` | menu key map (F1) |
+| `config/emulator_input.toml` | emulator player-1 buttons (F1) |
+| `config/deck.toml` | arcade deck profile, calibration, exit combo (F3) |
+| `config/control_layouts.toml` | per-game control layouts (pinball, PC games) |
+| `config/overrides.toml` | rename games / consoles, swap artwork |
+| `config/themes.toml` | your own colour themes |
+| `config/weblinks.toml` | your Web-section sites — copy `config/weblinks.example.toml` |
+
+Created as you use Arcadia (kept out of git): `favorites.toml`, `saves.toml`,
+`game_layouts.toml`, `categories.toml`, `gameinfo.json`, and the per-launch
+RetroArch overlays.
+
+## Development
+
+```bash
+.venv/bin/python -m pytest -q
+```
+
+```
+src/arcadia/
+  common/     config, models, emulators, saves, categories, game info, layouts
+  creditd/    ledger, socket service, client, daemon
+  hw/         coin acceptor, controls, arcade deck, exit combo, temperatures
+  launchers/  web, rom (RetroArch), game (mini-games)
+  sdk/        mini-game runtime
+  ui/         pygame front-end, menu, screens, themes, boot animations
+Roms/  Games/  config/  scripts/  firmware/  systemd/  tests/
+```
+
+## Legal
+
+- **No games are included.** Use ROMs and game data you own or that are freely
+  distributable. The installer only downloads the shareware episodes of Doom and
+  Wolfenstein 3D (freely redistributable by their publishers), Freedoom (BSD
+  license) and a GPL test ROM.
+- **Coin-operated and wagering features** are provided for home and hobby use.
+  Check the laws where you live before operating a cabinet that takes money or
+  pays out.
+- Arcadia is not affiliated with or endorsed by Nintendo, Sega, Sony, Atari,
+  id Software, Valve, X-Arcade, RetroArch / libretro or any other company named
+  here. All trademarks belong to their owners.
