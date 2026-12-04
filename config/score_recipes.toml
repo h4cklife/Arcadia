@@ -1,0 +1,215 @@
+# Arcadia Scoreboard — where each game keeps its score.
+#
+# A save state is a snapshot of the game's memory, so every game needs a recipe:
+# which bytes hold the score, the level, and (if the game has one) its own
+# high-score table. Games are matched by ROM CRC32 (NES / SNES; any CRC the ROM
+# file has, header or not) or by MAME romset name (arcade).
+#
+# Field keys:  addr (RAM address / .hi file offset), len (bytes),
+#   enc  = digits_be | digits_le   one decimal digit per byte
+#          bcd_be    | bcd_le      two decimal digits per byte
+#          bin_le    | bin_be      plain binary number
+#          chars                   text, decoded with `charset`
+#   scale (multiply, e.g. 10 when the last digit isn't stored), add (e.g. 1 for a
+#   0-based level), stride (bytes between table entries).
+#
+#   [game.X.score] / [game.X.level]  -> the score when the player quit: Arcadia
+#                                       records it in its own top list
+#   [game.X.table]                   -> the game's own high-score table
+#   source = "hi"                    -> read MAME's .hi file instead of save states
+#   score_alt                        -> second place to look when `score` is 0
+#   score2 / score2_alt              -> player 2's score in 2-player games
+#                                       (shown as "2UP"; save initials are P1's)
+#   mem = "nmt" (NES)                -> read the screen's tile map instead of RAM;
+#                                       blank = the tile that counts as 0,
+#                                       base = the tile of the digit 0
+#   score = [ {...}, {...} ]         -> several places, tried in order
+#   when_addr / when                 -> use this place only if RAM[when_addr] ==
+#                                       when (whose turn, in games that swap the
+#                                       players' scores, e.g. Ms. Pac-Man)
+#
+# verified = false: taken from a published memory map, not yet checked against a
+# real score on this cabinet.
+
+# --------------------------------------------------------------------- NES ----
+[game.tetris_nes]
+title = "Tetris"
+console = "nes"
+crc = ["E0361415", "6C538829"]
+level_label = "LV"
+score = { addr = 0x0053, len = 3, enc = "bcd_le" }
+level = { addr = 0x0064, len = 1, enc = "bin_le" }
+# A-TYPE high-score table: 3 entries (names 6 chars at $0700, scores at $0730,
+# levels at $0748)
+[game.tetris_nes.table]
+entries = 3
+name = { addr = 0x0700, len = 6, stride = 6, enc = "chars", charset = "tetris_nes" }
+score = { addr = 0x0730, len = 3, stride = 3, enc = "bcd_be" }
+level = { addr = 0x0748, len = 1, stride = 1, enc = "bin_le" }
+
+[game.smb_nes]
+title = "Super Mario Bros."
+console = "nes"
+crc = ["D445F698", "3337EC46"]
+level_label = "W"
+# 6 digits, one per byte, WITHOUT the last on-screen 0 (000200 is stored as
+# 0,0,0,0,2,0), hence scale = 10. Checked by running the game: the score stays
+# in memory through GAME OVER and the title/demo until a new game starts.
+score = { addr = 0x07DD, len = 6, enc = "digits_be", scale = 10 }
+level = { addr = 0x075F, len = 1, enc = "bin_le", add = 1 }
+score2 = { addr = 0x07E3, len = 6, enc = "digits_be", scale = 10 }   # Luigi (checked)
+[game.smb_nes.table]
+entries = 1
+score = { addr = 0x07D7, len = 6, enc = "digits_be", scale = 10 }          # TOP score
+
+[game.pacman_nes]
+title = "Pac-Man"
+console = "nes"
+crc = ["D8C07D21", "4DDF7309"]
+# In 2-player games the RAM score at $0070 is whoever is playing (the waiting
+# player's is swapped out), so the scores are read from the screen first: the
+# in-game panel (1UP row 9 / 2UP row 13, columns 22-28) or, after GAME OVER, the
+# title screen (row 4). Digit tiles start at $30, $20 = blank.
+score = [
+  { mem = "nmt", addr = 0x0136, len = 7, enc = "digits_be", base = 0x30, blank = 0x20 },
+  { mem = "nmt", addr = 0x0083, len = 7, enc = "digits_be", base = 0x30, blank = 0x20 },
+  { addr = 0x0070, len = 7, enc = "digits_le", scale = 10 },
+]
+score2 = [
+  { mem = "nmt", addr = 0x01B6, len = 7, enc = "digits_be", base = 0x30, blank = 0x20 },
+  { mem = "nmt", addr = 0x0095, len = 7, enc = "digits_be", base = 0x30, blank = 0x20 },
+]
+[game.pacman_nes.table]
+entries = 1
+score = { addr = 0x0060, len = 8, enc = "digits_le" }           # HI-SCORE
+
+[game.galaga_nes]
+title = "Galaga"
+console = "nes"
+crc = ["03D656B0", "560C9AE6"]
+score = { addr = 0x00E0, len = 7, enc = "digits_be" }
+score2 = { addr = 0x00E8, len = 7, enc = "digits_be" }          # 2UP (checked, no swapping)
+[game.galaga_nes.table]
+entries = 1
+score = { addr = 0x00F8, len = 7, enc = "digits_be" }           # HI-SCORE
+
+[game.n1943_nes]
+title = "1943: The Battle of Midway"
+console = "nes"
+crc = ["D131BF15", "12C6D5C7"]
+# 7 digits, one per byte, at $0770-$0776 (checked against the on-screen score
+# while playing and on the GAME OVER screen, which keeps it). No high-score table.
+score = { addr = 0x0770, len = 7, enc = "digits_be" }
+
+[game.mariobros_nes]
+title = "Mario Bros."
+console = "nes"
+crc = ["4AEBB47B", "6B7B537D"]
+# 1-player score and TOP: 3 BCD bytes each (6 digits). Checked by writing test
+# values into RAM and watching the on-screen numbers. The player score is
+# cleared when the demo starts after GAME OVER; TOP stays until power-off.
+score = { addr = 0x0095, len = 3, enc = "bcd_be" }
+score2 = { addr = 0x0099, len = 3, enc = "bcd_be" }             # II (checked)
+[game.mariobros_nes.table]
+entries = 1
+score = { addr = 0x0091, len = 3, enc = "bcd_be" }              # TOP
+
+[game.arkanoid_nes]
+title = "Arkanoid"
+console = "nes"
+crc = ["A43D6B4D", "B4481476"]
+# While playing: 1UP score, 6 digits one per byte at $0370 (checked by running
+# the game). After GAME OVER the game clears it from RAM and keeps it only on
+# the title screen, so then it's read from the screen's tile map (row 3,
+# columns 2-7; tiles 0-9 are digits, $2D is blank).
+score = { addr = 0x0370, len = 6, enc = "digits_be" }
+score_alt = { mem = "nmt", addr = 0x0062, len = 6, enc = "digits_be", blank = 0x2D }
+# 2-player games: 2UP at $0376 while playing; on the title screen, row 3
+# columns 23-28 (both checked by running a 2-player game).
+score2 = { addr = 0x0376, len = 6, enc = "digits_be" }
+score2_alt = { mem = "nmt", addr = 0x0077, len = 6, enc = "digits_be", blank = 0x2D }
+[game.arkanoid_nes.table]
+entries = 1
+score = { addr = 0x0366, len = 6, enc = "digits_be" }           # HIGH SCORE
+
+[game.mspacman_nes]
+title = "Ms. Pac-Man"
+console = "nes"
+crc = ["D2DB7FB1", "63E929C4"]
+# The player whose turn it is has their score at $00D0, the waiting player's is
+# kept at $03A0 (both 4 BCD bytes, low first); $00C7 says whose turn (0 = P1).
+score = [
+  { addr = 0x00D0, len = 4, enc = "bcd_le", when_addr = 0x00C7, when = 0 },
+  { addr = 0x03A0, len = 4, enc = "bcd_le", when_addr = 0x00C7, when = 1 },
+]
+score2 = [
+  { addr = 0x03A0, len = 4, enc = "bcd_le", when_addr = 0x00C7, when = 0 },
+  { addr = 0x00D0, len = 4, enc = "bcd_le", when_addr = 0x00C7, when = 1 },
+]
+[game.mspacman_nes.table]
+entries = 1
+score = { addr = 0x0100, len = 4, enc = "bcd_le" }              # HIGH SCORE
+
+[game.pinball_nes]
+title = "Pinball"
+console = "nes"
+crc = ["E60F66B4", "7310689C"]
+# 1UP / 2UP from the side panel on screen (tile N = digit N; 1UP row 12, 2UP
+# row 16, columns 2-7). RAM $0100 also holds a 6-digit score (001700 on screen
+# = RAM), but whether it's always player 1 in 2-player games wasn't confirmed,
+# so the screen is used.
+score = { mem = "nmt", addr = 0x0182, len = 6, enc = "digits_be" }
+score2 = { mem = "nmt", addr = 0x0202, len = 6, enc = "digits_be" }
+[game.pinball_nes.table]
+entries = 1
+score = { addr = 0x010E, len = 6, enc = "digits_be" }           # TOP
+
+[game.rollerball_nes]
+title = "Rollerball"
+console = "nes"
+crc = ["D7BA9FEC", "0B1E0F07"]
+[game.rollerball_nes.table]
+entries = 1
+score = { addr = 0x0337, len = 8, enc = "digits_be" }           # TOP
+
+[game.airwolf_nes]
+title = "Airwolf"
+console = "nes"
+crc = ["1BAA46BC", "6054195D"]
+score = { addr = 0x0115, len = 7, enc = "digits_le" }
+
+# -------------------------------------------------------------------- SNES ----
+[game.breakthru_snes]
+title = "BreakThru!"
+console = "snes"
+crc = ["E6C0B5DA"]
+score = { addr = 0x012A3, len = 3, enc = "bin_le" }
+
+# ---------------------------------------------------------- Arcade (MAME) ----
+# .hi file = the regions from MAME 2003-Plus hiscore.dat, in order.
+[game.pacman_arcade]
+title = "Pac-Man"
+console = "arcade"
+romset = ["pacman", "puckman", "pacmanf", "pacmod"]
+source = "hi"
+[game.pacman_arcade.table]
+entries = 1
+score = { addr = 0, len = 4, enc = "bcd_le" }                    # $4E88: high score
+
+[game.asteroids_arcade]
+title = "Asteroids"
+console = "arcade"
+romset = ["asteroid", "asteroid1", "asteroid2", "asteroidb"]
+source = "hi"
+# $001D: 10 scores (2 BCD bytes, low first, x10); $0034: 10 x 3 initials
+[game.asteroids_arcade.table]
+entries = 10
+score = { addr = 0, len = 2, stride = 2, enc = "bcd_le", scale = 10 }
+name = { addr = 23, len = 3, stride = 3, enc = "chars", charset = "asteroids" }
+
+# Not yet supported (their saves don't show a score that pins the address down):
+# Ninja Gaiden, Duck Hunt, Baby Boomer, Pinball Quest,
+# Rock 'n Ball, Tecmo Bowl, Monopoly; SNES: Rocky & Bullwinkle,
+# Battle Racers, Bing Bing! Bingo.
+# No score at all (checked by running them): Kickle Cubicle (progress is by land
+# and level) and Mr. Boom (rounds are won, nothing is scored).

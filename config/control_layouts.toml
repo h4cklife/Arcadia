@@ -53,3 +53,8 @@ binds = { p1_b7 = "l2", p1_b8 = "r2" }
 # Wolfenstein 3D: ECWolf fires on A (normally B2) and runs on X (B4). Swap them so
 # B4 fires like in Doom (B2 becomes run), and add B7/B8 weapon switching.
 binds = { p1_b4 = "a", p1_b2 = "x", p1_b7 = "l2", p1_b8 = "r2" }
+
+[layout.pc.console."pc:tyrquake"]
+# Quake: TyrQuake fires on Y (normally B3) and switches weapon on A (B2); it has
+# no previous-weapon button. Swap B4/B3 so B4 fires; B8 also = next weapon.
+binds = { p1_b4 = "y", p1_b3 = "x", p1_b8 = "a" }

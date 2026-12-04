@@ -6,7 +6,8 @@
 front-end where players insert coins, build a credit balance and launch emulated
 console and arcade games, classic PC games, built-in mini-games and web links.
 
-![Version](https://img.shields.io/badge/version-0.1.0-blue)
+![Version](https://img.shields.io/badge/version-0.2.0-blue)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Linux-FCC624?logo=linux&logoColor=black)
 ![Raspberry Pi 5](https://img.shields.io/badge/Raspberry%20Pi%205-and%20x86__64-A22846?logo=raspberrypi&logoColor=white)
@@ -29,7 +30,7 @@ console and arcade games, classic PC games, built-in mini-games and web links.
 - [Adding games](#adding-games)
 - [Using Arcadia](#using-arcadia)
 - [Look and feel](#look-and-feel)
-- [Saves, details and categories](#saves-details-and-categories)
+- [Saves, scores, details and categories](#saves-scores-details-and-categories)
 - [Emulators](#emulators)
 - [Arcade deck and controls](#arcade-deck-and-controls)
 - [Credits and the coin acceptor](#credits-and-the-coin-acceptor)
@@ -44,8 +45,11 @@ console and arcade games, classic PC games, built-in mini-games and web links.
   for development. Shown as currency or abstract credits.
 - 🎮 **Emulated games** — NES, SNES, N64, Genesis, Atari 2600, arcade (MAME),
   PlayStation and more through RetroArch, one folder per console.
-- 🖥️ **PC games** — Doom, Freedoom, Wolfenstein 3D and DOS games; the installer
-  adds the free shareware episodes and Freedoom.
+- 🖥️ **PC games** — Doom, Freedoom, Wolfenstein 3D, Quake and DOS games; the
+  installer adds the free shareware episodes and Freedoom.
+- 🆓 **Free games out of the box** — 17 classic coin-ops released free by their
+  owners (Robby Roto, Gridlee, the Exidy collection…) and freeware games: Cave
+  Story, Mr. Boom (8-player party game), Rick Dangerous, Dinothawr.
 - 🎰 **Mini-game SDK** — write your own games in Python with shared screen,
   input and credit hooks (example: *Lucky Sevens*, a 3-reel slot).
 - 🌐 **Web section** — open sites in a kiosk browser.
@@ -55,6 +59,10 @@ console and arcade games, classic PC games, built-in mini-games and web links.
   picker (screenshot, date, play time, optional initials).
 - 📋 **Game details** — year, publisher, players, rating, series, play stats and
   arcade descriptions next to the box art.
+- 🏆 **Scoreboard** — high scores read straight from save states and MAME
+  high-score files, scrolling like movie credits in a Scoreboard tab, a band at
+  the top of the menus, and on the idle screen. Both players of 2-player games
+  are recorded, each with their own initials.
 - 🎨 **22 interface themes** and **14 animated boot screens**, optionally linked,
   with an idle "attract mode" that returns to the boot screen.
 - 🕹️ **Arcade deck support** — X-Arcade profile, calibration, a hold-to-exit
@@ -82,7 +90,8 @@ Clone this repository, then from its folder:
 
 The installer is idempotent (safe to re-run). It installs the OS packages, a
 virtualenv with the Python dependencies, the RetroArch cores that aren't packaged
-by your distro, the free PC games, and runs the test suite. Useful options:
+by your distro, the free PC, arcade and freeware games, and runs the test suite.
+Useful options:
 
 | Option | Effect |
 |---|---|
@@ -90,6 +99,8 @@ by your distro, the free PC games, and runs the test suite. Useful options:
 | `--with-browser` | also install Chromium for the Web section |
 | `--with-service` | install the boot-to-cabinet systemd units |
 | `--no-pc-games` | don't download the free PC games (engines still installed) |
+| `--no-free-games` | don't download the free arcade and freeware games |
+| `--accept-mame-terms` | accept the free arcade ROMs' non-commercial terms without being asked |
 | `--harden` / `--no-harden` | apply / never offer the desktop-shortcut hardening |
 | `--skip-tests` | don't run pytest at the end |
 
@@ -134,20 +145,53 @@ restart Arcadia. Covers can sit next to a ROM (`<rom name>.png`) or in a
   `Roms/nes/` to check your setup.
 - **Mini-games:** one folder per game in `Games/` with a `game.toml` manifest.
 
-### PC games (Doom, Wolfenstein 3D, DOS)
+### Free arcade games
 
-**Roms → PC Games** uses three engines, picked by file type:
+Some arcade makers released their original ROMs for **free, non-commercial use**,
+distributed only by [mamedev.org](https://www.mamedev.org/roms/). `./install.sh`
+(or `.venv/bin/python scripts/fetch_free_games.py --only arcade`) asks you to
+accept those terms, then downloads them from mamedev.org into `Roms/arcade/`,
+each checked against a known SHA-256:
+
+Robby Roto, Gridlee, Super Tank, Circus, Robot Bowl, Car Polo, Side Trak, Rip
+Cord, Fire One, Crash, Star Fire, Targ, Spectar, Hard Hat, Victory, Teeter
+Torture and FAX.
+
+Only sets that run in `mame2003_plus` are included (Looping, Alien Arena and Top
+Gunner don't). Some Exidy games play sound effects from optional sample files,
+which aren't included. *Victory* shows a one-time "CMOS RAM reset" screen on its
+first start: press any button.
+
+### Freeware games
+
+**Roms → Freeware Games** holds free games that run on their own libretro engine.
+`./install.sh` (or `.venv/bin/python scripts/fetch_free_games.py --only freeware`)
+downloads them from the libretro buildbot, checked by checksum:
+
+| Game | Engine | File in `Roms/freeware/` | Saves |
+|---|---|---|---|
+| Cave Story | NXEngine | `Cave Story/Doukutsu.exe` | the game's own save points |
+| Dinothawr | Dinothawr | `Dinothawr/dinothawr.game` | saves progress itself |
+| Rick Dangerous | XRick | `Rick Dangerous/Rick Dangerous.zip` | Arcadia save states |
+| Mr. Boom (up to 8 players) | Mr.Boom | `Mr. Boom.desktop` (placeholder: the game is built into its engine) | Arcadia save states |
+
+### PC games (Doom, Wolfenstein 3D, Quake, DOS)
+
+**Roms → PC Games** uses four engines, picked by file type:
 
 | Files | Engine | Games |
 |---|---|---|
 | `.wad` | PrBoom | Doom, Doom II, Freedoom |
 | `.wl1` `.wl6` `.sod` `.sdm` `.n3d` | ECWolf | Wolfenstein 3D, Spear of Destiny |
+| `.pak` (inside an `id1` folder) | TyrQuake | Quake |
 | `.zip` `.dosz` | DOSBox Pure | other DOS games (one zip per game) |
 
 `./install.sh` (or `.venv/bin/python scripts/fetch_pc_games.py`) installs, each
 verified by checksum, the freely distributable **Doom shareware** (v1.9),
-**Freedoom: Phase 1 + 2** and **Wolfenstein 3D shareware** (v1.4), plus the
-engines' support files (`prboom.wad`, `ecwolf.pk3`) in RetroArch's system folder.
+**Freedoom: Phase 1 + 2**, **Wolfenstein 3D shareware** (v1.4) and **Quake
+shareware** (v1.06, into `Roms/pc/Quake (Shareware)/id1/`), plus the engines'
+support files (`prboom.wad`, `ecwolf.pk3`) in RetroArch's system folder. Quake
+can't make save states; use its own Save / Load menu.
 
 **Full games** bought on GOG or Steam — only the data files are needed:
 
@@ -159,7 +203,10 @@ engines' support files (`prboom.wad`, `ecwolf.pk3`) in RetroArch's system folder
    then add a launch file named after the folder:
    `cd "Roms/pc/Wolfenstein 3D" && ln -s VSWAP.WL6 "Wolfenstein 3D.wl6"`
    (a folder is one game; the named file keeps its saves separate).
-4. **Other DOS games:** zip the game's files, e.g. `Roms/pc/Commander Keen.zip`.
+4. **Quake:** copy `id1/pak0.pak` and `id1/pak1.pak` into `Roms/pc/Quake/id1/`,
+   then add a launch file named after the folder:
+   `cd Roms/pc/Quake/id1 && ln -s pak0.pak Quake.pak`
+5. **Other DOS games:** zip the game's files, e.g. `Roms/pc/Commander Keen.zip`.
 
 ## Using Arcadia
 
@@ -169,7 +216,7 @@ hearted or in its genre folder.
 
 | Key | Action |
 |---|---|
-| Arrows | navigate (◀ / ▶ switch tabs) |
+| Arrows | navigate (◀ / ▶ switch tabs); hold ▲ / ▼ to scroll |
 | Enter | play / open |
 | Esc | back |
 | Space (deck: P1 B3) | heart a game (Favorites) |
@@ -179,7 +226,7 @@ hearted or in its genre folder.
 | F1 | controls: view and rebind menu and emulator keys |
 | F2 | download box art / console logos |
 | F3 | arcade deck: identify, calibrate, apply |
-| F4 | configuration (themes, boot screen, temperatures, save defaults…) |
+| F4 | configuration (themes, scoreboard, boot screen, temperatures, saves…) |
 | F5 | options for the highlighted game (favorite, category, controls, saves) |
 | F11 | fullscreen ↔ window |
 | Q | quit |
@@ -283,7 +330,7 @@ Box art comes from libretro-thumbnails, matched by normalized title; or press
 **F2** in the app to download per console with covers appearing live.
 `config/overrides.toml` renames any game or console, or points it at another image.
 
-## Saves, details and categories
+## Saves, scores, details and categories
 
 ### Saves
 
@@ -298,6 +345,44 @@ automatically; the next launch offers **Continue / Start fresh** or a **save
 picker** (screenshot, date, play time, optional 3-letter initials). F5 lists and
 deletes a game's saves (save states, battery saves, MAME high scores).
 Arcadia never edits your `retroarch.cfg`: it applies small per-launch overlays.
+
+### Scoreboard
+
+High scores are read straight from the games' saves — the game's own high-score
+table where it has one (e.g. Tetris names and levels, MAME's high-score files),
+plus **Arcadia's own record**: every time a game is quit, its score is read from
+the save just written and kept with the player's 3-letter save initials, so even
+games without a high-score table get a top 5. Both names are shown when a score
+appears in both (`ASHLEY · ASH`).
+
+**2-player games** — Super Mario Bros. (Luigi), Mario Bros., Arkanoid, Pac-Man,
+Ms. Pac-Man, Galaga and Pinball record both players. With **Ask for initials**
+on, a 2-player game asks "PLAYER 1 — ENTER YOUR INITIALS" and then the same for
+player 2 (only when player 2 scored, and only in games without their own name
+entry); otherwise player 2 shows as `2UP`. One-player games ask once, as before.
+
+- **Scoreboard tab** — the top 3–5 per game scroll like movie credits, endlessly,
+  until you switch tabs.
+- **Band** — one line at a time rolls through the top bar of every menu.
+- **Idle screen** — the boot animation and a full-screen scoreboard take turns
+  (`attract_boot_seconds` / `attract_scores_seconds`) until a button is pressed.
+
+**F4 → Scoreboard**: show as *Tab*, *Band*, *Tab + band* or *Off*; scores per game
+(3–5); scroll speed; game order (recently played, A–Z, highest score); alternate
+with the boot animation on / off (`[ui] scoreboard`, `scoreboard_entries`,
+`scoreboard_speed`, `scoreboard_order`, `scoreboard_attract`). **F5** on a game: hide it from the scoreboard or
+clear Arcadia's recorded scores (the game's own table is never changed).
+
+Each game needs a *recipe* in `config/score_recipes.toml` — where its score,
+level and table are in memory and how they're encoded — matched by ROM checksum
+(NES / SNES) or MAME romset. Included: NES Tetris, Super Mario Bros., Mario Bros., Arkanoid, Pac-Man,
+1943, Galaga, Ms. Pac-Man, Pinball, Rollerball, Airwolf; SNES BreakThru!; arcade
+Pac-Man and Asteroids. Scores need the game's save mode on (or MAME's high-score
+saving for arcade games).
+
+To work out a recipe for another game, `scripts/libretro_probe.py` runs a game
+off-screen in its libretro core with scripted input, saving screenshots and
+reading or writing its memory (no window or sound).
 
 ### Game details
 
@@ -338,7 +423,9 @@ and downloads the rest (`scripts/fetch_cores.py`) into `~/.config/retroarch/core
 | Arcade | `mame2003_plus` |
 | PC: Doom / Freedoom | `prboom` |
 | PC: Wolfenstein 3D | `ecwolf` |
+| PC: Quake | `tyrquake` |
 | PC: DOS | `dosbox_pure` |
+| Freeware: Cave Story / Dinothawr / Rick Dangerous / Mr. Boom | `nxengine` / `dinothawr` / `xrick` / `mrboom` |
 | PlayStation | `pcsx_rearmed` — not installed automatically: RetroArch → Online Updater; needs a BIOS |
 
 Cores are searched in the usual x86_64 and ARM locations; a missing core is
@@ -381,7 +468,9 @@ a layout).
 - **Pinball** — the deck's two side **mouse-click** buttons become the flippers
   for games in the Pinball category (NES: D-pad Left / A; SNES: L / R). They are
   added as extra bindings, so every other button keeps working.
-- **PC games** — B4 fires and B7 / B8 switch weapons in Doom and Wolfenstein 3D:
+- **PC games** — B4 fires and B7 / B8 switch weapons in Doom and Wolfenstein 3D.
+  In Quake, B4 fires, B8 switches weapon and B1 jumps (Quake has no
+  previous-weapon button, so B7 does nothing):
 
 | Deck | Doom / Freedoom | Wolfenstein 3D |
 |---|---|---|
@@ -430,11 +519,12 @@ the coin → credit map, play costs and the `[coin_acceptor]` backend:
 | `config/control_layouts.toml` | per-game control layouts (pinball, PC games) |
 | `config/overrides.toml` | rename games / consoles, swap artwork |
 | `config/themes.toml` | your own colour themes |
+| `config/score_recipes.toml` | where each game keeps its score (Scoreboard) |
 | `config/weblinks.toml` | your Web-section sites — copy `config/weblinks.example.toml` |
 
 Created as you use Arcadia (kept out of git): `favorites.toml`, `saves.toml`,
-`game_layouts.toml`, `categories.toml`, `gameinfo.json`, and the per-launch
-RetroArch overlays.
+`game_layouts.toml`, `categories.toml`, `gameinfo.json`, `scoreboard.json`
+(recorded scores), and the per-launch RetroArch overlays.
 
 ## Development
 
@@ -455,10 +545,16 @@ Roms/  Games/  config/  scripts/  firmware/  systemd/  tests/
 
 ## Legal
 
+- **Arcadia is free software** under the [MIT License](LICENSE): use, copy,
+  modify and share it, free of charge. The license covers Arcadia's own code
+  only — not games, ROMs, emulator cores or the downloads listed below, which
+  keep their own terms.
 - **No games are included.** Use ROMs and game data you own or that are freely
-  distributable. The installer only downloads the shareware episodes of Doom and
-  Wolfenstein 3D (freely redistributable by their publishers), Freedoom (BSD
-  license) and a GPL test ROM.
+  distributable. The installer only downloads the shareware episodes of Doom,
+  Wolfenstein 3D and Quake (freely redistributable by their publishers),
+  Freedoom (BSD license), freeware and open-source games from the libretro
+  buildbot, a GPL test ROM, and — only if you accept their terms — arcade ROMs
+  their owners released for free, non-commercial use, straight from mamedev.org.
 - **Coin-operated and wagering features** are provided for home and hobby use.
   Check the laws where you live before operating a cabinet that takes money or
   pays out.

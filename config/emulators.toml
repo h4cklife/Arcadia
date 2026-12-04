@@ -96,16 +96,33 @@ title = "PC Games"
 #                                   RetroArch's system folder)
 #   .wl1/.wl6/.sod… -> ECWolf      (Wolfenstein 3D / Spear of Destiny; needs
 #                                   ecwolf.pk3 in RetroArch's system folder)
+#   .pak            -> TyrQuake    (Quake: the .pak files must stay in an "id1"
+#                                   folder, e.g. Roms/pc/Quake/id1/pak0.pak)
 #   .zip/.dosz      -> DOSBox Pure (any other DOS game: one zip per game)
-# All three come from the libretro buildbot (install.sh / scripts/fetch_cores.py);
+# All of them come from the libretro buildbot (install.sh / scripts/fetch_cores.py);
 # the game data from scripts/fetch_pc_games.py. Wolfenstein's data is several
 # files, so a game can be a folder: Roms/pc/<Game name>/ — it launches
-# "<Game name>.<ext>" if present (unique save names), else the first file
-# matching folder_launch.
-extensions = [".wad", ".wl1", ".wl6", ".sod", ".sdm", ".n3d", ".zip", ".dosz"]
+# "<Game name>.<ext>" if present (also looked for one folder down; unique save
+# names), else the first file matching folder_launch.
+extensions = [".wad", ".wl1", ".wl6", ".sod", ".sdm", ".n3d", ".pak", ".zip", ".dosz"]
 core = "dosbox_pure"
-cores = { ".wad" = "prboom", ".wl1" = "ecwolf", ".wl6" = "ecwolf", ".sod" = "ecwolf", ".sdm" = "ecwolf", ".n3d" = "ecwolf" }
-folder_launch = ["vswap.wl6", "vswap.sod", "vswap.sdm", "vswap.n3d", "vswap.wl1", "*.wad", "*.dosz", "*.zip"]
+cores = { ".wad" = "prboom", ".wl1" = "ecwolf", ".wl6" = "ecwolf", ".sod" = "ecwolf", ".sdm" = "ecwolf", ".n3d" = "ecwolf", ".pak" = "tyrquake" }
+folder_launch = ["vswap.wl6", "vswap.sod", "vswap.sdm", "vswap.n3d", "vswap.wl1", "*.wad", "id1/pak0.pak", "*.dosz", "*.zip"]
+enabled = true
+
+[console.freeware]
+title = "Freeware Games"
+# Free games that run on their own libretro engine (scripts/fetch_free_games.py
+# installs them; the engines come from scripts/fetch_cores.py):
+#   .exe      -> NXEngine   Cave Story          (folder: launches Doukutsu.exe)
+#   .game     -> Dinothawr  Dinothawr           (folder: launches dinothawr.game)
+#   .zip      -> XRick      Rick Dangerous      (folder: "<folder name>.zip")
+#   .desktop  -> Mr.Boom    Mr. Boom            (a small placeholder file; the
+#                                                game is built into the engine)
+extensions = [".exe", ".game", ".zip", ".desktop"]
+core = "xrick"
+cores = { ".exe" = "nxengine", ".game" = "dinothawr", ".zip" = "xrick", ".desktop" = "mrboom" }
+folder_launch = ["doukutsu.exe", "dinothawr.game", "data.zip"]
 enabled = true
 
 [console.psx]

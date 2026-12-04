@@ -27,6 +27,7 @@ from .bootscreen import CHOICE_LABELS, CHOICES as BOOT_CHOICES, STYLE_LABELS
 from . import themes as themes_mod
 from . import idle as idle_mod
 from . import temps_view
+from . import scoreboard_view as sb_view
 
 
 def _cycle(options: list, current, step: int):
@@ -160,8 +161,11 @@ class GameOptionsScreen(_RowScreen):
               "F5/Esc: close")
 
     def __init__(self, saves, favorites, categories, on_library_change=None,
-                 images=None, layouts=None) -> None:
+                 images=None, layouts=None, scoreboard=None,
+                 on_scores_change=None) -> None:
         super().__init__()
+        self.scoreboard = scoreboard    # scores.Scoreboard, optional
+        self.on_scores_change = on_scores_change or (lambda: None)
         self.layouts = layouts          # LayoutManager (control layouts), optional
         self.saves = saves
         self.favorites = favorites
@@ -189,6 +193,13 @@ class GameOptionsScreen(_RowScreen):
         rows: list[tuple] = [("header", "LIBRARY"), ("favorite",), ("category",)]
         if self._is_rom() and self.layouts is not None:
             rows += [("header", "CONTROLS"), ("layout",)]
+        recipe = (self.scoreboard.recipe_for(self.item)
+                  if self._is_rom() and self.scoreboard is not None else None)
+        if recipe is not None:
+            rows += [("header", "SCOREBOARD"), ("sb_show",)]
+            n = len(self.scoreboard.book.games.get(self.item.id, []))
+            if n:
+                rows.append(("sb_clear", n))
         if self._is_rom():
             rows += [("header", "SAVES"), ("mode",)]
             if self.saves.policy_for(self.item).mode == "multi":
@@ -233,6 +244,11 @@ class GameOptionsScreen(_RowScreen):
                 return "Control layout", "Standard"
             lay = mgr.layouts.get(choice)
             return "Control layout", lay.name if lay else choice
+        if kind == "sb_show":
+            hidden = self._sb_key() in self.scoreboard.book.hidden
+            return "Show on the scoreboard", "no (hidden)" if hidden else "yes"
+        if kind == "sb_clear":
+            return f"Clear Arcadia's {row[1]} recorded score(s) for this game", ""
         if kind == "category":
             cat = self.categories.category_of(self.item.id)
             src = self.categories.source_of(self.item.id)
@@ -287,6 +303,18 @@ class GameOptionsScreen(_RowScreen):
                 mgr.remove_remap(self.item)      # undo right away
             self.status = f"control layout: {new} (saved; applies next launch)"
             return None
+        if kind == "sb_show":
+            key = self._sb_key()
+            hide = key not in self.scoreboard.book.hidden
+            self.scoreboard.book.set_hidden(key, hide)
+            self.scoreboard.book.save()
+            self.on_scores_change()
+            self.status = "hidden from the scoreboard" if hide else "shown on the scoreboard"
+            return None
+        if kind == "sb_clear" and is_select:
+            self._ask_delete("Arcadia's recorded scores for this game "
+                             "(the game's own high-score table is not changed)")
+            return None
         if kind == "favorite":
             now = self.favorites.toggle(self.item.id)
             self.favorites.save()
@@ -321,9 +349,18 @@ class GameOptionsScreen(_RowScreen):
             self._ask_delete(what)
         return None
 
+    def _sb_key(self) -> str:
+        r = self.scoreboard.recipe_for(self.item)
+        return self.scoreboard.group_key(self.item, r) if r else self.item.id
+
     def _delete(self, row):
         kind = row[0]
-        if kind == "slot":
+        if kind == "sb_clear":
+            n = self.scoreboard.book.clear(self.item.id)
+            self.scoreboard.book.save()
+            self.on_scores_change()
+            self.status = f"{n} recorded score(s) cleared"
+        elif kind == "slot":
             self.saves.store.delete_slot(row[1])
             self._invalidate(row[1])
             self.status = "save deleted"
@@ -367,7 +404,7 @@ class ConfigScreen(_RowScreen):
                  themes=None, theme_get=None, theme_set=None,
                  link_get=None, link_set=None, active_theme_get=None,
                  idle_get=None, idle_set=None, temps_get=None, temps_set=None,
-                 units_get=None, units_set=None) -> None:
+                 units_get=None, units_set=None, sb_get=None, sb_set=None) -> None:
         super().__init__()
         self.saves = saves
         self.categories = categories
@@ -389,6 +426,8 @@ class ConfigScreen(_RowScreen):
         self.temps_set = temps_set
         self.units_get = units_get          # () -> "F" | "C"
         self.units_set = units_set
+        self.sb_get = sb_get                # (key) -> scoreboard setting
+        self.sb_set = sb_set                # (key, value) -> None, persists it
 
     def open(self, keep_position: bool = False) -> None:
         self.status = ""
@@ -409,6 +448,9 @@ class ConfigScreen(_RowScreen):
             rows += [("header", "SCREEN TEMPERATURES (CPU / GPU / SSD)"), ("temps_pos",)]
             if self.units_get is not None:
                 rows.append(("temps_units",))
+        if self.sb_get is not None:
+            rows += [("header", "SCOREBOARD (high scores from saves)"), ("sb_display",),
+                     ("sb_entries",), ("sb_speed",), ("sb_order",), ("sb_attract",)]
         if self.boot_get is not None:
             rows += [("header", "BOOT SCREEN"), ("boot",)]
             if self.loop_get is not None:
@@ -469,6 +511,17 @@ class ConfigScreen(_RowScreen):
                                             else "once")
         if kind == "idle_boot":
             return "Return to boot screen", idle_mod.idle_label(self.idle_get())
+        if kind == "sb_display":
+            return "Show scoreboard", sb_view.DISPLAY_LABELS.get(self.sb_get("scoreboard"), "?")
+        if kind == "sb_entries":
+            return "Scores per game", f"top {self.sb_get('scoreboard_entries')}"
+        if kind == "sb_speed":
+            return "Scroll speed", sb_view.SPEED_LABELS.get(self.sb_get("scoreboard_speed"), "?")
+        if kind == "sb_order":
+            return "Game order", sb_view.ORDER_LABELS.get(self.sb_get("scoreboard_order"), "?")
+        if kind == "sb_attract":
+            return "Alternate with boot animation", (
+                "on (when idle)" if self.sb_get("scoreboard_attract") else "off")
         if kind == "temps_pos":
             return "Show temperatures", temps_view.POSITION_LABELS.get(self.temps_get(), "?")
         if kind == "temps_units":
@@ -542,6 +595,27 @@ class ConfigScreen(_RowScreen):
             self.loop_set(not self.loop_get())
             self.status = ("boot animation replays until a button is pressed (saved)"
                            if self.loop_get() else "boot animation plays once (saved)")
+        elif kind == "sb_display":
+            new = _cycle(list(sb_view.DISPLAYS), self.sb_get("scoreboard"), step)
+            self.sb_set("scoreboard", new)
+            self.status = f"scoreboard: {sb_view.DISPLAY_LABELS[new]} (saved)"
+        elif kind == "sb_entries":
+            new = _cycle([3, 4, 5], self.sb_get("scoreboard_entries"), step)
+            self.sb_set("scoreboard_entries", new)
+            self.status = f"scoreboard: top {new} per game (saved)"
+        elif kind == "sb_speed":
+            new = _cycle(list(sb_view.SPEEDS), self.sb_get("scoreboard_speed"), step)
+            self.sb_set("scoreboard_speed", new)
+            self.status = f"scoreboard speed: {sb_view.SPEED_LABELS[new]} (saved)"
+        elif kind == "sb_order":
+            new = _cycle(list(sb_view.ORDERS), self.sb_get("scoreboard_order"), step)
+            self.sb_set("scoreboard_order", new)
+            self.status = f"scoreboard order: {sb_view.ORDER_LABELS[new]} (saved)"
+        elif kind == "sb_attract":
+            new = not self.sb_get("scoreboard_attract")
+            self.sb_set("scoreboard_attract", new)
+            self.status = ("idle screen alternates boot animation and scoreboard (saved)"
+                           if new else "idle screen shows only the boot animation (saved)")
         elif kind == "temps_pos":
             new = _cycle(list(temps_view.POSITIONS), self.temps_get(), step)
             self.temps_set(new)

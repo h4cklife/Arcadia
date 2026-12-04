@@ -218,11 +218,39 @@ PC_GAMES: dict[str, dict] = {
         franchise="Wolfenstein",
         description="All six episodes of the 1992 classic: B.J. Blazkowicz fights his "
                     "way out of Castle Wolfenstein and on to the Third Reich's leaders."),
+    "quake (shareware)": dict(
+        year="1996", publisher="id Software", developer="id Software", players=1,
+        franchise="Quake", rating="M",
+        description="Dimension of the Doomed: the free shareware first episode of id "
+                    "Software's fully 3D shooter. Fight through slipgate bases and "
+                    "gothic dungeons against Lovecraftian monsters."),
+    # Freeware Games (Roms/freeware)
+    "cave story": dict(
+        year="2004", publisher="Studio Pixel", developer="Daisuke \"Pixel\" Amaya",
+        players=1,
+        description="A freeware action-adventure made by one person over five years: "
+                    "an amnesiac robot explores a floating island, finding weapons and "
+                    "secrets. Runs on the NXEngine remake of its engine."),
+    "dinothawr": dict(
+        year="2013", publisher="libretro", developer="Agnes Heyer, Hans-Kristian Arntzen",
+        players=1,
+        description="A free, open-source sliding-block puzzle game: push ice blocks "
+                    "across slippery floors to free your frozen dinosaur friends."),
+    "rick dangerous": dict(
+        year="1989", publisher="Firebird", developer="Core Design", players=1,
+        description="Pith-helmeted adventurer Rick Dangerous braves traps in an Amazon "
+                    "temple, an Egyptian tomb and a Nazi castle. Famously tough 80s "
+                    "platformer, played here on the open-source XRick engine."),
+    "mr. boom": dict(
+        year="1997", publisher="Remdy Software", developer="Remdy Software", players=8,
+        description="A free, open-source party game in the Bomberman style for up to 8 "
+                    "players: drop bombs, blast walls, grab power-ups and be the last "
+                    "one standing."),
 }
 
 
 def pc_info(item) -> "GameInfo":
-    """Details for a PC game from :data:`PC_GAMES` (by its id's name part)."""
+    """Details for a PC or freeware game from :data:`PC_GAMES` (by its id's name part)."""
     name = item.id.split(":", 2)[-1].lower()
     raw = PC_GAMES.get(name)
     return GameInfo(**raw, source="manual") if raw else GameInfo()
@@ -347,8 +375,8 @@ class InfoProvider:
         if item.id in self._cache:
             return self._cache[item.id]
         info = self.infos.get(item.id)
-        if info is None and getattr(item, "console", "") == "pc":
-            info = pc_info(item)            # bought PC games: built-in details
+        if info is None and getattr(item, "console", "") in ("pc", "freeware"):
+            info = pc_info(item)            # PC / freeware games: built-in details
             info = None if info.is_empty() else info
         category = ""
         if self.categories is not None:

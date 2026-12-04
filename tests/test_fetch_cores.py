@@ -39,4 +39,6 @@ def test_fetch_core_skips_existing(tmp_path):
 def test_default_cores_are_the_non_apt_ones():
     assert set(fetch_cores.DEFAULT_CORES) == {
         "mupen64plus_next", "stella", "mame2003_plus",
-        "prboom", "ecwolf", "dosbox_pure"}          # PC Games engines
+        "prboom", "ecwolf", "dosbox_pure",          # PC Games engines
+        "tyrquake",                                 # Quake (PC Games)
+        "nxengine", "dinothawr", "xrick", "mrboom"}  # Freeware Games

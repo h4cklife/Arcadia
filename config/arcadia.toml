@@ -36,6 +36,19 @@ idle_boot_minutes = 1
 # "footer" (bottom right) or "off". Units: "F" or "C".
 temps_position = "auto"
 temps_units = "F"
+# Scoreboard (high scores read from save states; also F4 Config -> Scoreboard):
+#   scoreboard = "tab" (a Scoreboard tab), "band" (one rolling line at the top
+#   of every menu), "both" or "off"; scoreboard_entries = top 3-5 per game;
+#   scoreboard_speed = "slow" | "normal" | "fast"; scoreboard_order = "recent" |
+#   "az" | "score". scoreboard_attract: alternate the boot animation (for
+#   attract_boot_seconds) with a full-screen scoreboard (attract_scores_seconds).
+scoreboard = "tab"
+scoreboard_entries = 5
+scoreboard_speed = "normal"
+scoreboard_order = "recent"
+scoreboard_attract = true
+attract_boot_seconds = 60
+attract_scores_seconds = 45
 # Interface colour theme (also F4 Config -> Appearance): classic (default),
 # terminal, amber, synthwave, cyberpunk, dos, handheld, home8bit, redalert,
 # arctic, bubblegum, sunset, lemon, purplehaze, lagoon, miami, vaporwave,

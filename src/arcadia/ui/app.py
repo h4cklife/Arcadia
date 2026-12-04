@@ -43,7 +43,11 @@ from .save_screens import InitialsEntry, SaveChooser
 from . import window as winmod
 from .bootscreen import play_boot, resolve_style
 from .idle import IdleTimer
+from .keyrepeat import KeyRepeater
 from . import temps_view
+from . import scoreboard_view as sb_view
+from ..common import scores as scoresmod
+from ..common import catdb as _catdb
 from ..hw.temps import TempMonitor
 from . import themes as themesmod
 
@@ -232,7 +236,10 @@ def main(argv: list[str] | None = None) -> int:
     favorites = load_favorites(config_dir / "favorites.toml")
     categories = load_categories(config_dir / "categories.toml")
     scanned = scan_all(cfg, emu)
-    model = MenuModel(build_library_sections(scanned, favorites, categories),
+    _sections = build_library_sections(scanned, favorites, categories)
+    if cfg.scoreboard in ("tab", "both"):
+        _sections = {"Scoreboard": [], **_sections}
+    model = MenuModel(_sections,
                       grouped_sections=("Roms", "Categories"),
                       mixed_sections=("Favorites", "Categories"))
     model.marks = set(favorites.ids)
@@ -251,6 +258,80 @@ def main(argv: list[str] | None = None) -> int:
         model.replace_section("Favorites", sections["Favorites"])
         model.replace_section("Categories", sections["Categories"])
         model.marks = set(favorites.ids)
+
+    # Scoreboard: high scores read from save states / MAME .hi files.
+    score_book = scoresmod.ScoreBook.load(config_dir / "scoreboard.json")
+    _crc_cache: dict[str, set] = {}
+
+    def _crcs_of(item) -> set:
+        if item.target not in _crc_cache:
+            _crc_cache[item.target] = _catdb.rom_crcs(item.target, item.console)
+        return _crc_cache[item.target]
+
+    scoreboard = scoresmod.Scoreboard(
+        scoresmod.load_recipes(config_dir / "score_recipes.toml"), save_mgr.store,
+        score_book, _crcs_of)
+    sb_lock = threading.Lock()
+    sb_state = {"games": [], "version": 0, "rolls": {}, "band": [], "t0": 0, "on": False}
+
+    def refresh_scores(background: bool = True) -> None:
+        def work() -> None:
+            with sb_lock:
+                try:
+                    games = scoreboard.refresh(scanned.get("Roms", []),
+                                               cfg.scoreboard_entries, cfg.scoreboard_order)
+                except Exception:  # noqa: BLE001 - never break the menu over scores
+                    log.exception("scoreboard refresh failed")
+                    return
+                sb_state["games"] = games
+                sb_state["band"] = sb_view.band_lines(games)
+                sb_state["version"] += 1
+                sb_state["rolls"] = {}
+            log.info("scoreboard: %d game(s) with scores", len(games))
+        if background:
+            threading.Thread(target=work, name="scoreboard", daemon=True).start()
+        else:
+            work()
+
+    def score_roll(width: int, heading: str = "★  HIGH SCORES  ★"):
+        """Cached CreditRoll for the current board, width and theme."""
+        key = (sb_state["version"], width, active_theme["key"], heading)
+        roll = sb_state["rolls"].get(key)
+        if roll is None:
+            roll = sb_view.CreditRoll(sb_state["games"], fonts, width, heading)
+            sb_state["rolls"] = {key: roll}
+        return roll
+
+    def set_scoreboard_tab(on: bool) -> None:
+        names = [sec.name for sec in model.sections]
+        if on and "Scoreboard" not in names:
+            model.sections.insert(0, model._build_section("Scoreboard", []))
+            model.section_idx += 1
+        elif not on and "Scoreboard" in names:
+            i = names.index("Scoreboard")
+            current = model.section_idx
+            del model.sections[i]
+            if current == i:
+                model.section_idx = 0
+                model._reset_section()
+            elif current > i:
+                model.section_idx -= 1
+
+    def sb_get(key: str):
+        return getattr(cfg, key)
+
+    def sb_set(key: str, value) -> None:
+        setattr(cfg, key, value)
+        if key == "scoreboard":
+            set_scoreboard_tab(value in ("tab", "both"))
+        if key in ("scoreboard_entries", "scoreboard_order"):
+            refresh_scores()
+        try:
+            cfgmod.set_ui_value(cfg.config_path, key, value)
+        except OSError as exc:
+            log.warning("could not save %s: %s", key, exc)
+
+    refresh_scores()                        # reads saves while the boot screen plays
 
     # Live balance via subscription.
     balance_box = {"value": client.balance()}
@@ -372,7 +453,9 @@ def main(argv: list[str] | None = None) -> int:
     initials = InitialsEntry()
     game_options = GameOptionsScreen(save_mgr, favorites, categories,
                                      on_library_change=refresh_library,
-                                     images=images, layouts=layout_mgr)
+                                     images=images, layouts=layout_mgr,
+                                     scoreboard=scoreboard,
+                                     on_scores_change=refresh_scores)
     consoles = [(g.key, g.name) for g in model.console_groups()]
 
     def set_boot_style(choice: str) -> None:
@@ -453,9 +536,11 @@ def main(argv: list[str] | None = None) -> int:
                                  temps_get=lambda: cfg.temps_position,
                                  temps_set=set_temps_position,
                                  units_get=lambda: cfg.temps_units,
-                                 units_set=set_temps_units)
+                                 units_set=set_temps_units,
+                                 sb_get=sb_get, sb_set=sb_set)
 
-    def run_boot(choice: str, loop: bool = False) -> bool:
+    def run_boot(choice: str, loop: bool = False, stop_after: float | None = None,
+                 outcome: dict | None = None) -> bool:
         """Play the boot animation for a choice (replaying until a button when
         ``loop``); False if the window was closed."""
         if cfg.theme_link == "boot_follows_theme" and choice != "off":
@@ -472,7 +557,8 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             ok = play_boot(pygame, screen, style, title=cfg.title, loop=loop,
-                           next_style=nxt, on_style=on_style)
+                           next_style=nxt, on_style=on_style, stop_after=stop_after,
+                           outcome=outcome)
         except Exception:  # noqa: BLE001 - an animation must never block the cabinet
             log.exception("boot animation failed")
             return True
@@ -483,7 +569,32 @@ def main(argv: list[str] | None = None) -> int:
             themesmod.write_last_theme(t.key)
         return ok
 
-    _boot_ok = run_boot(cfg.boot_style, loop=cfg.boot_loop)
+    def run_attract(choice: str) -> bool:
+        """The looping boot screen; with scoreboard_attract on (and scores to show)
+        it alternates with a full-screen scoreboard until a button is pressed.
+        False if the window was closed."""
+        while True:
+            if not cfg.scoreboard_attract:
+                return run_boot(choice, loop=True)
+            out: dict = {}
+            if not run_boot(choice, loop=True, stop_after=cfg.attract_boot_seconds,
+                            outcome=out):
+                return False
+            if out.get("why") != "timeout":
+                return True                 # a button was pressed (or boot is off)
+            if not sb_state["games"]:
+                continue                    # no scores (yet): keep the animation going
+            w, _h = screen.get_size()
+            roll = score_roll(w - 2 * theme.MARGIN)
+            why = sb_view.play_scoreboard(pygame, screen, roll, cfg.attract_scores_seconds,
+                                          sb_view.SPEEDS.get(cfg.scoreboard_speed, 40.0))
+            if why == "quit":
+                return False
+            if why == "key":
+                return True
+
+    _boot_ok = run_attract(cfg.boot_style) if cfg.boot_loop \
+        else run_boot(cfg.boot_style, loop=False)
 
     idle = IdleTimer(lambda: cfg.idle_boot_minutes)
     # Input that counts as "someone is here" (resets the idle timer).
@@ -498,12 +609,26 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             temp_mon.resume()
         idle.poke()                         # the idle clock restarts after a game
+        repeater.reset()                    # the key-up happened inside the game
         info_provider.invalidate()          # play stats / saves just changed
         new = rom_launcher.last_save if item.kind == ContentKind.ROM else None
+        if item.kind == ContentKind.ROM:
+            with sb_lock:
+                try:
+                    scoreboard.record_quit(item, new)
+                except Exception:  # noqa: BLE001
+                    log.exception("scoreboard: could not record score")
+            refresh_scores()                # also picks up MAME .hi changes
         if new is not None:
             images.invalidate(str(new.path) + ".png")
             if save_mgr.policy_for(item).initials:
-                initials.open(new)
+                # 2-player game: player 2 is asked too when they scored and the
+                # game has no name entry of its own.
+                with sb_lock:
+                    rec = scoreboard.recipe_for(item)
+                    two = (rec is not None and rec.t_name is None
+                           and score_book.has_record(new.path, 2))
+                initials.open(new, player=1, two_players=two)
 
     def request_launch(item) -> None:
         """Play a game, first offering Continue / Start fresh or the save picker."""
@@ -538,22 +663,45 @@ def main(argv: list[str] | None = None) -> int:
         initials.active = False             # (the save itself is kept, no initials)
         if model.searching:
             model.clear_search()
-        ok = run_boot(cfg.boot_style if cfg.boot_style != "off" else "hacker", loop=True)
+        ok = run_attract(cfg.boot_style if cfg.boot_style != "off" else "hacker")
         pygame.event.clear()                # the wake-up press doesn't act on the menu
+        repeater.reset()
         idle.poke()
         return ok
+
+    # Hold-to-scroll: holding Up/Down keeps moving through menus and options.
+    repeater = KeyRepeater()
+    focus_lost = {getattr(pygame, "WINDOWFOCUSLOST", -1)}
 
     running = _boot_ok
     idle.poke()
     while running:
+        for ev_attrs in repeater.due(pygame.time.get_ticks() / 1000):
+            pygame.event.post(pygame.event.Event(pygame.KEYDOWN, ev_attrs))
         for event in pygame.event.get():
             if event.type in activity_events:
                 idle.poke()
+            if event.type == pygame.KEYUP:
+                repeater.release(event.key)
+            elif event.type in focus_lost:
+                repeater.reset()
             if event.type == pygame.QUIT:
                 running = False
             elif event.type == pygame.KEYDOWN:
                 name = pygame.key.name(event.key)
                 key_action = controls.action_for_key(name) or deck.action_for_key(name)
+                if not getattr(event, "arcadia_repeat", False):
+                    # Only Up/Down repeat, and never on the key-capture screens
+                    # (Controls / Deck), where a held key would bind twice.
+                    if (key_action in (Action.UP, Action.DOWN)
+                            and not (controls_screen.active or deck_screen.active)):
+                        repeater.press(event.key, pygame.time.get_ticks() / 1000,
+                                       event.unicode, getattr(event, "scancode", 0))
+                    else:
+                        repeater.reset()    # any other press stops a running repeat
+                elif controls_screen.active or deck_screen.active:
+                    repeater.reset()
+                    continue
                 # Save prompt / picker and initials: deck-drivable, players see these.
                 if chooser.active:
                     done = chooser.handle(key_action)
@@ -562,9 +710,18 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 if initials.active:
                     done = initials.handle(key_action)
-                    if done and done[0] == "done" and initials.slot is not None:
-                        save_mgr.store.set_initials(initials.slot, done[1])
-                        set_toast(f"saved as {done[1]}")
+                    slot, player = initials.slot, initials.player
+                    if done and done[0] == "done" and slot is not None:
+                        if player == 1:             # the save's own initials = player 1
+                            save_mgr.store.set_initials(slot, done[1])
+                        with sb_lock:
+                            if score_book.set_initials(slot.path, done[1], player=player):
+                                score_book.save()
+                        refresh_scores()
+                        set_toast(f"saved as {done[1]}" if not initials.two_players
+                                  else f"player {player}: {done[1]}")
+                    if done and player == 1 and initials.two_players and slot is not None:
+                        initials.open(slot, player=2, two_players=True)   # then player 2
                     continue
                 # Operator screens (opened with F4 / F5 from a keyboard only).
                 if game_options.active:
@@ -710,15 +867,25 @@ def main(argv: list[str] | None = None) -> int:
         elif artwork_screen.active:
             artwork_screen.render(screen, fonts)
         else:
+            sb_tab = model.current_section.name == "Scoreboard"
+            if sb_tab and not sb_state["on"]:
+                sb_state["t0"] = pygame.time.get_ticks()      # roll starts from the top
+            sb_state["on"] = sb_tab
+            sb_t = (pygame.time.get_ticks() - sb_state["t0"]) / 1000
+            speed = sb_view.SPEEDS.get(cfg.scoreboard_speed, 40.0)
             _render(screen, font, big, small, cfg, model, balance_box["value"],
-                    toast, images, info_provider.details)
+                    toast, images, info_provider.details,
+                    sb_draw=(lambda scr, rect: score_roll(rect[2]).draw(scr, rect, sb_t, speed))
+                    if sb_tab else None,
+                    band=sb_state["band"] if cfg.scoreboard in ("band", "both") else None)
         if cfg.temps_position != "off" and (
                 game_options.active or config_screen.active
                 or not (chooser.active or initials.active or controls_screen.active
                         or deck_screen.active or artwork_screen.active)):
             _draw_temps(screen, big, small, cfg, balance_box["value"], temp_mon.latest(),
                         footer=(config_screen.footer if config_screen.active else
-                                game_options.footer if game_options.active else None))
+                                game_options.footer if game_options.active else None),
+                        band=bool(sb_state["band"]) and cfg.scoreboard in ("band", "both"))
         pygame.display.flip()
         clock.tick(60)
 
@@ -736,7 +903,8 @@ MENU_FOOTER = ("Enter: play  Esc: back  Space/P1-B3: ♥  /: search  A-Z: jump  
                "F1 controls  F2 art  F3 deck  F4 config  F5 game  F11 full  Q quit")
 
 
-def _draw_temps(screen, big, small, cfg, balance: int, readings, footer=None) -> None:
+def _draw_temps(screen, big, small, cfg, balance: int, readings, footer=None,
+                band: bool = False) -> None:
     """The CPU/GPU/SSD readout. ``footer`` is the F4/F5 help line (None = the menu)."""
     segs = temps_view.segments(readings, cfg.temps_units)
     if not segs:
@@ -745,6 +913,8 @@ def _draw_temps(screen, big, small, cfg, balance: int, readings, footer=None) ->
     # Auto decides from the game menu's help line, so every screen agrees.
     pos = temps_view.resolve(cfg.temps_position, small.size(MENU_FOOTER)[0],
                              temps_view.width(small, segs), w)
+    if band and pos == "top" and footer is None:
+        pos = "credits"                     # the scoreboard band uses the top bar
     if footer is not None:                  # F4 / F5 screens: no credits box
         temps_view.draw(screen, small, segs, pos, footer_w=small.size(footer)[0])
         return
@@ -761,7 +931,8 @@ def _draw_temps(screen, big, small, cfg, balance: int, readings, footer=None) ->
 
 
 def _render(screen, font, big, small, cfg, model: MenuModel, balance: int,
-            toast, images: ImageCache | None = None, details=None) -> None:
+            toast, images: ImageCache | None = None, details=None, sb_draw=None,
+            band=None) -> None:
     import pygame
 
     screen.fill(theme.BG)
@@ -778,6 +949,14 @@ def _render(screen, font, big, small, cfg, model: MenuModel, balance: int,
     screen.blit(bal, (w - bal.get_width() - theme.MARGIN,
                       24 + clabel.get_height() + 2))
 
+    # Scoreboard band: one rolling line in the top bar, between title and credits.
+    if band:
+        left = theme.MARGIN + title.get_width() + 24
+        right = w - theme.MARGIN - max(clabel.get_width(), bal.get_width()) - 24
+        if right - left > 200:
+            sb_view.draw_band(screen, small, band, (left, 24, right - left, 60),
+                              pygame.time.get_ticks() / 1000)
+
     # Section tabs.
     x = theme.MARGIN
     for i, section in enumerate(model.sections):
@@ -793,15 +972,20 @@ def _render(screen, font, big, small, cfg, model: MenuModel, balance: int,
         sb = font.render(f"Search: {model.query}_", True, theme.SELECT)
         screen.blit(sb, (theme.MARGIN, 174))
 
+    # Scoreboard tab: the credit roll takes the whole list + artwork area.
+    if sb_draw is not None:
+        sb_draw(screen, (theme.MARGIN, 150, w - 2 * theme.MARGIN, _h - 150 - 90))
     # Right-hand artwork panel for the highlighted folder/item.
-    if images is not None:
+    elif images is not None:
         _render_art_panel(screen, big, small, cfg, model, images, details)
 
     top = 210
     bottom_reserve = 90
     max_visible = max(1, (screen.get_height() - top - bottom_reserve) // theme.ITEM_H)
 
-    if model.browsing_groups():
+    if sb_draw is not None:
+        pass                                # the scoreboard roll is already drawn
+    elif model.browsing_groups():
         _render_folders(screen, font, small, model, top, max_visible)
     else:
         _render_items(screen, font, small, cfg, model, top, max_visible)

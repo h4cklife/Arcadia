@@ -57,12 +57,19 @@ def folder_launch_file(folder: Path, patterns: list[str], allowed: set[str]) -> 
     name keeps its RetroArch saves apart from other folders' — e.g. shareware
     and full Wolfenstein both use VSWAP), else the first match of ``patterns``."""
     files = [p for p in sorted(folder.iterdir()) if p.is_file()]
-    for p in files:
+    # one level down too (Quake's data must stay in "<folder>/id1/")
+    nested = [p for d in sorted(folder.iterdir()) if d.is_dir() and d.name not in _ART_DIRS
+              for p in sorted(d.iterdir()) if p.is_file()]
+    for p in files + nested:
         if p.stem == folder.name and p.suffix.lower() in allowed:
             return p
     for pat in patterns:
-        for p in files:
-            if fnmatch.fnmatch(p.name.lower(), pat.lower()) and p.suffix.lower() in allowed:
+        for p in files + nested:
+            rel = p.relative_to(folder).as_posix().lower()
+            name = rel if "/" in pat else p.name.lower()
+            if p.parent != folder and "/" not in pat:
+                continue                      # plain patterns match top-level files only
+            if fnmatch.fnmatch(name, pat.lower()) and p.suffix.lower() in allowed:
                 return p
     return None
 

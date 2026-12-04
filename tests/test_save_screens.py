@@ -180,3 +180,43 @@ def test_config_screen_boot_rows(tmp_path):
     assert state["loop"] is False
     _go(scr, "boot_preview")
     assert scr.handle(Action.SELECT) == ("preview_boot", "neon")
+
+
+def test_initials_player_two_prompt(tmp_path):
+    e = InitialsEntry()
+    e.open(_slot(0, initials="ACE"), player=1, two_players=True)
+    assert e.chars == list("ACE") and e.player == 1 and e.two_players
+    e.open(_slot(0, initials="ACE"), player=2, two_players=True)
+    assert e.chars == list("AAA") and e.player == 2      # not prefilled with P1's
+    for _ in range(3):
+        done = e.handle(Action.SELECT)
+    assert done == ("done", "AAA")
+    e.open(_slot(0), player=2, two_players=True, start="KIM")
+    assert e.chars == list("KIM")
+
+
+def test_initials_title_names_the_player(tmp_path):
+    import os
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    import pygame
+    pygame.init()
+    screen = pygame.Surface((800, 600))
+    f = pygame.font.Font(None, 30)
+    fonts = {"big": f, "font": f, "small": f}
+    seen = []
+    real = f.render
+
+    class Spy:
+        def render(self, text, *a, **k):
+            seen.append(text)
+            return real(text, *a, **k)
+    spy = Spy()
+    fonts = {"big": spy, "font": spy, "small": spy}
+    e = InitialsEntry()
+    e.open(_slot(0), player=2, two_players=True)
+    e.render(screen, fonts)
+    assert "PLAYER 2 — ENTER YOUR INITIALS" in seen
+    seen.clear()
+    e.open(_slot(0))                              # one player: unchanged text
+    e.render(screen, fonts)
+    assert "GAME SAVED — ENTER YOUR INITIALS" in seen

@@ -189,7 +189,7 @@ def _pc_item(name, ext):
 
 def _pc_mgr(tmp_path, choices=None):
     on, defs = L.load_layouts(L.Path(__file__).parent.parent / "config" / "control_layouts.toml")
-    cores = {".wad": "prboom", ".wl1": "ecwolf", ".wl6": "ecwolf"}
+    cores = {".wad": "prboom", ".wl1": "ecwolf", ".wl6": "ecwolf", ".pak": "tyrquake"}
     return L.LayoutManager(defs, on, L.GameLayouts(tmp_path / "gl.toml", choices or {}),
                            tmp_path / "remaps", lambda c, t=None: "x",
                            tmp_path / "manifest.json",
@@ -219,6 +219,14 @@ def test_pc_wolfenstein_fires_on_b4_and_switches_weapons(tmp_path):
                      'input_player1_l2 = "c"',        # B7 -> previous weapon
                      'input_player1_r2 = "num5"']     # B8 -> next weapon
     assert not (tmp_path / "remaps").exists()         # direct: no remap files
+
+
+def test_pc_quake_fires_on_b4(tmp_path):
+    lines, msg = _pc_mgr(tmp_path).prepare(_pc_item("Quake", ".pak"), "Shooter", DECK)
+    assert lines == ['input_player1_y = "shift"',     # B4 -> fire (TyrQuake Y)
+                     'input_player1_x = "space"',     # B3 -> B4's old button
+                     'input_player1_a = "num5"']      # B8 -> next weapon (TyrQuake A)
+    assert "B4 = fire" in msg
 
 
 def test_pc_layout_leaves_dos_and_other_consoles_alone(tmp_path):

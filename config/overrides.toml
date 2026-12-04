@@ -50,3 +50,72 @@ title = "Freedoom: Phase 2"
 # [[item]]
 # id = "rom:pc:doom2"
 # title = "Doom II: Hell on Earth"
+
+# --- Free arcade ROMs (scripts/fetch_free_games.py, mamedev.org) ---------------
+[[item]]
+id = "rom:arcade:robby"
+title = "Robby Roto"
+
+[[item]]
+id = "rom:arcade:gridlee"
+title = "Gridlee"
+
+[[item]]
+id = "rom:arcade:supertnk"
+title = "Super Tank"
+
+[[item]]
+id = "rom:arcade:circus"
+title = "Circus"
+
+[[item]]
+id = "rom:arcade:robotbwl"
+title = "Robot Bowl"
+
+[[item]]
+id = "rom:arcade:carpolo"
+title = "Car Polo"
+
+[[item]]
+id = "rom:arcade:sidetrac"
+title = "Side Trak"
+
+[[item]]
+id = "rom:arcade:ripcord"
+title = "Rip Cord"
+
+[[item]]
+id = "rom:arcade:fireone"
+title = "Fire One"
+
+[[item]]
+id = "rom:arcade:crash"
+title = "Crash"
+
+[[item]]
+id = "rom:arcade:starfire"
+title = "Star Fire"
+
+[[item]]
+id = "rom:arcade:targ"
+title = "Targ"
+
+[[item]]
+id = "rom:arcade:spectar"
+title = "Spectar"
+
+[[item]]
+id = "rom:arcade:hardhat"
+title = "Hard Hat"
+
+[[item]]
+id = "rom:arcade:victory"
+title = "Victory"
+
+[[item]]
+id = "rom:arcade:teetert"
+title = "Teeter Torture"
+
+[[item]]
+id = "rom:arcade:fax"
+title = "FAX"

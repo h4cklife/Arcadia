@@ -7,6 +7,8 @@
   * Freedoom: Phase 1 + Phase 2 — free Doom-compatible games. From the distro
     package ``freedoom`` if installed, else the official GitHub release.
   * Wolfenstein 3D — shareware episode 1 (v1.4 .WL1 files), archive.org.
+  * Quake — shareware episode 1 (pak0.pak v1.06), from the libretro buildbot,
+    into Roms/pc/Quake (Shareware)/id1/ (TyrQuake needs the "id1" folder).
   * Engine support files into RetroArch's system folder: prboom.wad (PrBoom)
     and ecwolf.pk3 (ECWolf), from the libretro buildbot.
 
@@ -55,6 +57,10 @@ WOLF_WL1_MD5 = {
     "VGAHEAD.WL1": "61bf1616e78367853c91f2c04e2c1cb7",
     "VSWAP.WL1": "6efa079414b817c97db779cecfb081c9",
 }
+
+QUAKE_FOLDER = "Quake (Shareware)"
+QUAKE_ZIP = "https://buildbot.libretro.com/assets/cores/Quake/Quake%20(Shareware).zip"
+QUAKE_PAK0_MD5 = "5906e5998fc3d896ddaf5e6a62e03abb"   # shareware pak0.pak v1.06
 
 # Engine support files (libretro buildbot "system" assets).
 SYSTEM_ASSETS = {
@@ -192,13 +198,33 @@ def install_wolf3d(dest: Path, get=fetch) -> Result:
         _write(folder / name, body)
     # A uniquely named launch file -> its own RetroArch save names (a full
     # Wolfenstein folder would otherwise share "VSWAP" saves with this one).
-    if launch.is_symlink() or launch.exists():
-        launch.unlink()
-    try:
-        launch.symlink_to("VSWAP.WL1")
-    except OSError:
-        shutil.copyfile(folder / "VSWAP.WL1", launch)
+    link_or_copy(launch, "VSWAP.WL1")
     return Result("Wolfenstein 3D (shareware)", "installed", "archive.org (v1.4, verified)")
+
+
+def link_or_copy(link: Path, target_name: str) -> None:
+    """``link`` -> sibling file ``target_name`` (a symlink; a copy where symlinks fail)."""
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    try:
+        link.symlink_to(target_name)
+    except OSError:
+        shutil.copyfile(link.parent / target_name, link)
+
+
+def install_quake(dest: Path, get=fetch) -> Result:
+    id1 = dest / QUAKE_FOLDER / "id1"
+    pak, launch = id1 / "pak0.pak", id1 / f"{QUAKE_FOLDER}.pak"
+    if pak.is_file() and launch.exists():
+        return Result("Quake (shareware)", "exists")
+    if not pak.is_file():
+        body = zip_member(get(QUAKE_ZIP), "pak0.pak")
+        if md5(body) != QUAKE_PAK0_MD5:
+            raise VerifyError("pak0.pak checksum mismatch (expected shareware v1.06)")
+        _write(pak, body)
+    # "<folder>.pak" -> its own RetroArch save names (full Quake also has a pak0)
+    link_or_copy(launch, "pak0.pak")
+    return Result("Quake (shareware)", "installed", "libretro buildbot (v1.06, verified)")
 
 
 def install_system_assets(system_dir: Path, get=fetch) -> list[Result]:
@@ -233,17 +259,18 @@ def main(argv: list[str] | None = None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dest", help="PC games folder (default: <Roms>/pc)")
     ap.add_argument("--system-dir", help="RetroArch system folder")
-    ap.add_argument("--only", nargs="*", choices=["doom", "freedoom", "wolf3d", "system"],
+    ap.add_argument("--only", nargs="*", choices=["doom", "freedoom", "wolf3d", "quake", "system"],
                     help="install just these parts")
     args = ap.parse_args(argv)
     dest, system = default_dirs()
     dest = Path(args.dest).expanduser() if args.dest else dest
     system = Path(args.system_dir).expanduser() if args.system_dir else system
-    parts = args.only or ["system", "doom", "freedoom", "wolf3d"]
+    parts = args.only or ["system", "doom", "freedoom", "wolf3d", "quake"]
 
     steps = {"doom": lambda: [install_doom1(dest)],
              "freedoom": lambda: [install_freedoom(dest)],
              "wolf3d": lambda: [install_wolf3d(dest)],
+             "quake": lambda: [install_quake(dest)],
              "system": lambda: install_system_assets(system)}
     rc = 0
     for part in parts:
