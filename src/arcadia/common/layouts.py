@@ -68,6 +68,9 @@ DEFAULT_LAYOUTS = {
             "pc:prboom": {"binds": {"p1_b7": "l2", "p1_b8": "r2"}},
             "pc:ecwolf": {"binds": {"p1_b4": "a", "p1_b2": "x",
                                     "p1_b7": "l2", "p1_b8": "r2"}},
+            # Quake: TyrQuake fires on Y (= B3) and has no previous-weapon button;
+            # B4 and B3 trade places, B8 = next weapon (its A), B1 jumps.
+            "pc:tyrquake": {"binds": {"p1_b4": "y", "p1_b3": "x", "p1_b8": "a"}},
         },
     },
 }

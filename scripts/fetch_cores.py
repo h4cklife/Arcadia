@@ -26,6 +26,9 @@ DEFAULT_CORES: tuple[str, ...] = (
     "mupen64plus_next", "stella", "mame2003_plus",
     # PC Games: Doom (PrBoom), Wolfenstein 3D (ECWolf), other DOS games
     "prboom", "ecwolf", "dosbox_pure",
+    # Quake (TyrQuake) in PC Games; Freeware Games: Cave Story, Dinothawr,
+    # Rick Dangerous, Mr. Boom
+    "tyrquake", "nxengine", "dinothawr", "xrick", "mrboom",
 )
 
 # uname machine -> libretro buildbot arch directory.
@@ -74,7 +77,7 @@ def fetch_core(core: str, arch: str, dest: Path, timeout: int = 180) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--cores", nargs="*", default=list(DEFAULT_CORES),
-                    help="core base names (default: N64/Atari/arcade/PC)")
+                    help="core base names (default: N64/Atari/arcade/PC/freeware)")
     ap.add_argument("--arch", default=None,
                     help="override detected arch (x86_64 / arm64)")
     ap.add_argument("--dest", default=None,

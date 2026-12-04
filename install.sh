@@ -15,7 +15,10 @@
 #   ./install.sh --harden        # apply desktop-shortcut hardening without asking
 #   ./install.sh --no-harden     # never offer desktop-shortcut hardening
 #   ./install.sh --no-pc-games   # don't download the free PC games (Doom/Freedoom/
-#                                #   Wolfenstein 3D shareware); engines still installed
+#                                #   Wolfenstein 3D/Quake shareware); engines still installed
+#   ./install.sh --no-free-games # don't download the free arcade + freeware games
+#   ./install.sh --accept-mame-terms  # accept the free arcade ROMs' non-commercial
+#                                #   terms without being asked
 #
 # By default, when a supported desktop (XFCE/GNOME) is detected on a non-WSL box,
 # the installer OFFERS to run scripts/harden_cabinet.sh (prompts yes/no); it never
@@ -31,6 +34,8 @@ WITH_SERVICE=0
 RUN_TESTS=1
 HARDEN=ask          # ask (prompt if interactive) | yes | no
 WITH_PC_GAMES=1
+WITH_FREE_GAMES=1
+MAME_TERMS=""
 for arg in "$@"; do
   case "$arg" in
     --no-os)        WITH_OS=0 ;;
@@ -40,7 +45,9 @@ for arg in "$@"; do
     --harden)       HARDEN=yes ;;
     --no-harden)    HARDEN=no ;;
     --no-pc-games)  WITH_PC_GAMES=0 ;;
-    -h|--help)      sed -n '2,26p' "$0"; exit 0 ;;
+    --no-free-games) WITH_FREE_GAMES=0 ;;
+    --accept-mame-terms) MAME_TERMS="--accept-mame-terms" ;;
+    -h|--help)      sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg (try --help)"; exit 2 ;;
   esac
 done
@@ -115,7 +122,7 @@ EXTRAS="ui,serial,dev"
 .venv/bin/python -m pip install -e ".[${EXTRAS}]"
 
 # ---- non-apt emulator cores ------------------------------------------------
-say "Fetching emulator cores not in apt (N64 / Atari / Arcade / PC: Doom, Wolf3D, DOS)"
+say "Fetching emulator cores not in apt (N64 / Atari / Arcade / PC / Freeware)"
 .venv/bin/python scripts/fetch_cores.py || \
   warn "core download failed; install missing cores via RetroArch Online Updater"
 
@@ -123,13 +130,26 @@ say "Fetching emulator cores not in apt (N64 / Atari / Arcade / PC: Doom, Wolf3D
 # prboom.wad / ecwolf.pk3 go to RetroArch's system folder; the free games
 # (verified by checksum) to Roms/pc/. Nothing already present is replaced.
 if [ "$WITH_PC_GAMES" -eq 1 ]; then
-  say "Installing PC Games (Doom shareware, Freedoom 1+2, Wolfenstein 3D shareware)"
+  say "Installing PC Games (Doom, Freedoom 1+2, Wolfenstein 3D and Quake shareware)"
   .venv/bin/python scripts/fetch_pc_games.py || \
     warn "some PC game files failed; re-run: .venv/bin/python scripts/fetch_pc_games.py"
 else
   say "PC Games: engine files only (--no-pc-games)"
   .venv/bin/python scripts/fetch_pc_games.py --only system || \
     warn "PC engine files failed; re-run: .venv/bin/python scripts/fetch_pc_games.py --only system"
+fi
+
+# ---- free arcade ROMs + freeware games ------------------------------------
+# Arcade: ROMs their owners released for free, non-commercial use, from
+# mamedev.org (asks you to accept those terms, or --accept-mame-terms).
+# Freeware: Cave Story, Dinothawr, Rick Dangerous, Mr. Boom -> Roms/freeware/.
+if [ "$WITH_FREE_GAMES" -eq 1 ]; then
+  say "Installing free arcade games (mamedev.org) and freeware games"
+  # shellcheck disable=SC2086
+  .venv/bin/python scripts/fetch_free_games.py $MAME_TERMS || \
+    warn "some free games failed; re-run: .venv/bin/python scripts/fetch_free_games.py"
+else
+  say "Free arcade + freeware games: skipped (--no-free-games)"
 fi
 
 # ---- serial permissions ----------------------------------------------------
@@ -244,4 +264,5 @@ Notes:
   - PSX needs a BIOS placed where RetroArch expects it (see INSTALL.md).
   - Arcade romsets are version-matched to mame2003_plus; some may not boot.
   - PC Games: add bought games (GOG/Steam) to Roms/pc/ — see README "PC Games".
+  - Free arcade ROMs (mamedev.org) are for non-commercial use only.
 EOF

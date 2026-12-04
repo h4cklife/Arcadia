@@ -49,6 +49,13 @@ class Config:
     idle_boot_minutes: int = 3  # menu idle this long -> back to the boot screen (0 = off)
     temps_position: str = "auto"  # CPU/GPU/SSD readout: auto|top|credits|footer|off
     temps_units: str = "F"        # F | C
+    scoreboard: str = "tab"       # Scoreboard: tab | band | both | off
+    scoreboard_entries: int = 5   # top N per game (3-5)
+    scoreboard_speed: str = "normal"   # slow | normal | fast
+    scoreboard_order: str = "recent"   # recent | az | score
+    scoreboard_attract: bool = True    # alternate with the boot animation when idle
+    attract_boot_seconds: int = 60     # ... this long for the animation
+    attract_scores_seconds: int = 45   # ... and this long for the scoreboard
     theme: str = "classic"      # interface colour theme (ui/themes.py or themes.toml)
     # How theme and boot animation are linked: off | theme_follows_boot |
     # boot_follows_theme. (Replaces the older boolean boot_match_theme.)
@@ -147,6 +154,22 @@ def load(path: str | Path | None = None, root: Path | None = None) -> Config:
     cfg.temps_position = pos if pos in ("auto", "top", "credits", "footer", "off") else "auto"
     units = str(ui.get("temps_units", "F")).strip().upper()
     cfg.temps_units = units if units in ("F", "C") else "F"
+    sb = str(ui.get("scoreboard", "tab")).strip().lower()
+    cfg.scoreboard = sb if sb in ("tab", "band", "both", "off") else "tab"
+    try:
+        cfg.scoreboard_entries = max(3, min(5, int(ui.get("scoreboard_entries", 5))))
+    except (TypeError, ValueError):
+        cfg.scoreboard_entries = 5
+    sp = str(ui.get("scoreboard_speed", "normal")).strip().lower()
+    cfg.scoreboard_speed = sp if sp in ("slow", "normal", "fast") else "normal"
+    so = str(ui.get("scoreboard_order", "recent")).strip().lower()
+    cfg.scoreboard_order = so if so in ("recent", "az", "score") else "recent"
+    cfg.scoreboard_attract = bool(ui.get("scoreboard_attract", True))
+    for key, default in (("attract_boot_seconds", 60), ("attract_scores_seconds", 45)):
+        try:
+            setattr(cfg, key, max(5, int(ui.get(key, default))))
+        except (TypeError, ValueError):
+            setattr(cfg, key, default)
     cfg.theme = str(ui.get("theme", "classic")).strip() or "classic"
     link = str(ui.get("theme_link", "")).strip().lower()
     if link not in THEME_LINKS:

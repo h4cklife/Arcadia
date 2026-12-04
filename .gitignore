@@ -70,6 +70,8 @@ config/favorites.toml
 config/saves.toml
 config/game_layouts.toml
 config/.arcadia-remaps.json
+# High scores recorded by the Scoreboard (yours)
+config/scoreboard.json
 # Built from YOUR library by scripts/categorize.py / scripts/fetch_gameinfo.py
 config/categories.toml
 config/gameinfo.json

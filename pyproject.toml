@@ -1,13 +1,15 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "arcadia"
-version = "0.1.0"
+version = "0.2.0"
 description = "Coin-operated arcade cabinet platform for Linux (Raspberry Pi 5 and x86_64)"
 requires-python = ">=3.11"
 authors = [{ name = "Darrell Bessent" }]
+license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
 dependencies = []
 

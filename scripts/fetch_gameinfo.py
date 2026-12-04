@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
             romset = Path(it.target).stem.lower()
             gi = mame.get(romset, gameinfo.GameInfo())
             gi.description = history.get(romset, "")
-        elif it.console == "pc":
+        elif it.console in ("pc", "freeware"):
             gi = gameinfo.pc_info(it)
         elif it.console in field_dbs:
             gi = gameinfo.console_info(field_dbs[it.console],

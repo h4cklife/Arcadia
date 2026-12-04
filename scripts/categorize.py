@@ -6,7 +6,8 @@ No ROM file is moved: each game gets a category *pointer* by content id.
 Order of precedence for each game:
   1. ``manual`` — anything you set in the UI (F5) is never overwritten;
   2. ``db``     — MAME catver.ini (arcade, by romset) or libretro-database genre
-                  dats (NES/SNES/N64/2600, by ROM checksum, then by title);
+                  dats (NES/SNES/N64/2600, by ROM checksum, then by title), or
+                  the built-in list of games Arcadia's installers add (BUNDLED);
   3. ``guess``  — scripts/category_guesses.toml (titles the databases miss);
   otherwise the game stays Uncategorized. Guessed + uncategorized games are
   listed for review in F4 Config.
@@ -33,6 +34,21 @@ from arcadia.common.dbfetch import (  # noqa: E402
     DEFAULT_DIR, MAME2003_METADATA, fetch, metadat_url)
 from arcadia.common.categories import CATEGORIES, load_categories  # noqa: E402
 from arcadia.ui.content_scan import scan_all  # noqa: E402
+
+# Games Arcadia's own installers add (scripts/fetch_pc_games.py and
+# fetch_free_games.py): no genre database lists them, so they're known here.
+BUNDLED: dict[str, str] = {
+    "rom:pc:doom1": "Shooter",
+    "rom:pc:freedoom1": "Shooter",
+    "rom:pc:freedoom2": "Shooter",
+    "rom:pc:Wolfenstein 3D (Shareware)": "Shooter",
+    "rom:pc:Quake (Shareware)": "Shooter",
+    "rom:freeware:Cave Story": "Platformer",
+    "rom:freeware:Rick Dangerous": "Platformer",
+    "rom:freeware:Dinothawr": "Puzzle",
+    "rom:freeware:Mr. Boom": "Action",
+}
+
 
 def load_guesses(path: Path) -> dict[str, str]:
     try:
@@ -82,6 +98,8 @@ def main(argv: list[str] | None = None) -> int:
             m = dbs[it.console].match(catdb.rom_crcs(it.target, it.console), it.title)
             if m:
                 found = (m[0], "db", m[2])
+        if found is None and it.id in BUNDLED:
+            found = (BUNDLED[it.id], "db", "bundled")
         if found is None and it.id in guesses:
             found = (guesses[it.id], "guess", "title guess")
         if found is None:

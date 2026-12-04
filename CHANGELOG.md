@@ -1,5 +1,36 @@
 # Changelog
 
+## v0.2.0 — scoreboard, 2-player scores, free games
+
+- **Hold to scroll**: holding Up or Down keeps scrolling through games, menus
+  and option lists (after a short pause), instead of one step per press.
+- **Scoreboard**: high scores read from NES (Nestopia) and SNES (Snes9x) save
+  states and MAME `.hi` files via per-game recipes (`config/score_recipes.toml`),
+  plus Arcadia's own score record on every quit (with save initials). Shown as a
+  scrolling credit roll in a Scoreboard tab, a one-line band at the top of the
+  menus, and alternating with the boot animation on the idle screen; F4 / F5
+  settings.
+- Scoreboard recipes for NES 1943: The Battle of Midway, Mario Bros. and
+  Arkanoid (read from the screen's tile map after GAME OVER). Initials typed
+  after a game now go only on that game's score, not on older scores from the
+  same save file; Super Mario Bros. corrected (scores were read 10x too low) and
+  verified.
+- **2-player scores**: player 2 is recorded in Super Mario Bros., Mario Bros.,
+  Arkanoid, Pac-Man, Ms. Pac-Man, Galaga and Pinball, with a second "PLAYER 2 —
+  ENTER YOUR INITIALS" prompt when Ask for initials is on (otherwise player 2
+  shows as "2UP"). Pac-Man / Ms. Pac-Man
+  no longer credit player 2's score to player 1 when a game is quit on player
+  2's turn. Recipes gained lists of places, tile-digit offsets and "only when"
+  conditions.
+- **Free games**: 17 classic arcade games released free by their owners
+  (downloaded from mamedev.org after accepting their non-commercial terms), a new
+  **Freeware Games** console (Cave Story, Dinothawr, Rick Dangerous, Mr. Boom) and
+  Quake shareware in PC Games (B4 fires); `scripts/fetch_free_games.py`,
+  `install.sh --no-free-games / --accept-mame-terms`.
+- Folder games can keep their launch file one folder down (Quake's `id1/`).
+- `scripts/libretro_probe.py`: run a game off-screen in its core for
+  development (screenshots, RAM, scripted input).
+
 ## v0.1.0 — first public release
 
 - Credit system: `creditd` SQLite ledger with socket API, CLI, mock and

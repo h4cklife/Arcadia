@@ -101,14 +101,20 @@ def resolve_style(choice: str, rng: random.Random | None = None) -> str | None:
 
 
 def play_boot(pygame, screen, style: str, title: str = "ARCADIA", fps: int = 60,
-              loop: bool = False, next_style=None, on_style=None) -> bool:
+              loop: bool = False, next_style=None, on_style=None,
+              stop_after: float | None = None, outcome: dict | None = None) -> bool:
     """Play a boot animation on ``screen`` in real time. Any key, deck/joystick
     button or mouse click ends it (after a short grace period so a key still held
     from launching doesn't). With ``loop`` it replays — attract-mode style — until
     then; ``next_style()`` (if given) picks the style for each replay, e.g. a new
     random one. ``on_style(style)`` is called whenever a style starts playing, so
     the caller knows which one was on screen when the button was pressed.
-    Returns False if the window was closed."""
+    Returns False if the window was closed. ``stop_after`` (seconds) ends it on a
+    timer (used to alternate with the scoreboard); ``outcome["why"]`` then tells
+    the caller what ended it: "key", "timeout", "end" or "quit"."""
+    if outcome is None:
+        outcome = {}
+    began = pygame.time.get_ticks()
     boot = BootScreen(pygame, screen.get_size(), style, title=title)
     if on_style is not None:
         on_style(boot.style)
@@ -122,10 +128,15 @@ def play_boot(pygame, screen, style: str, title: str = "ARCADIA", fps: int = 60,
         t = (pygame.time.get_ticks() - start) / 1000
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
+                outcome["why"] = "quit"
                 return False
             if event.type in skip_types and (t > 0.3 or not first):
                 pygame.event.clear()
+                outcome["why"] = "key"
                 return True
+        if stop_after is not None and (pygame.time.get_ticks() - began) / 1000 >= stop_after:
+            outcome["why"] = "timeout"
+            return True
         if boot.done(t):
             if not loop:
                 break
@@ -142,6 +153,7 @@ def play_boot(pygame, screen, style: str, title: str = "ARCADIA", fps: int = 60,
         pygame.display.flip()
         clock.tick(fps)
     pygame.event.clear()
+    outcome["why"] = "end"
     return True
 
 

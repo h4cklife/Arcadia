@@ -126,10 +126,17 @@ class InitialsEntry:
         self.slot: SaveSlot | None = None
         self.chars = ["A", "A", "A"]
         self.pos = 0
+        self.player = 1             # whose initials: 1, or 2 in a 2-player game
+        self.two_players = False    # True: player 1's prompt is followed by player 2's
 
-    def open(self, slot: SaveSlot) -> None:
+    def open(self, slot: SaveSlot, player: int = 1, two_players: bool = False,
+             start: str | None = None) -> None:
         self.slot = slot
-        start = (slot.initials or "AAA").ljust(3)[:3]
+        self.player = player
+        self.two_players = two_players
+        if start is None:
+            start = slot.initials if player == 1 else ""
+        start = (start or "AAA").ljust(3)[:3]
         self.chars = [c if c in INITIALS_CHARS else "A" for c in start]
         self.pos = 0
         self.active = True
@@ -163,7 +170,9 @@ class InitialsEntry:
         big, font, small = fonts["big"], fonts["font"], fonts["small"]
         w, h = screen.get_size()
         screen.fill(theme.BG)
-        msg = big.render("GAME SAVED — ENTER YOUR INITIALS", True, theme.ACCENT)
+        title = (f"PLAYER {self.player} — ENTER YOUR INITIALS" if self.two_players
+                 else "GAME SAVED — ENTER YOUR INITIALS")
+        msg = big.render(title, True, theme.ACCENT)
         screen.blit(msg, msg.get_rect(center=(w // 2, h // 3)))
         x0 = w // 2 - 120
         for i, c in enumerate(self.chars):
