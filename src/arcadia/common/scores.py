@@ -483,6 +483,13 @@ class Scoreboard:
                 self._match[item.id] = None
         return self._match[item.id]
 
+    _UNKNOWN = object()
+
+    def cached_recipe(self, item):
+        """The recipe already matched for ``item`` (may be None = no recipe), or
+        ``Scoreboard._UNKNOWN`` if it hasn't been matched yet (no ROM reading)."""
+        return self._match.get(item.id, self._UNKNOWN)
+
     def _hi_file(self, item) -> Path | None:
         for s in self.store.other_saves(item.console, item.target):
             if s.path.suffix == ".hi":

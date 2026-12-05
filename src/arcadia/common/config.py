@@ -54,8 +54,14 @@ class Config:
     scoreboard_speed: str = "normal"   # slow | normal | fast
     scoreboard_order: str = "recent"   # recent | az | score
     scoreboard_attract: bool = True    # alternate with the boot animation when idle
+    scoreboard_details: int = 3        # top N in the game-details panel (3 | 5 | 0 = off)
     attract_boot_seconds: int = 60     # ... this long for the animation
     attract_scores_seconds: int = 45   # ... and this long for the scoreboard
+    sounds: bool = True                # menu sounds on/off
+    sound_volume: int = 60             # 0-100
+    sound_pack: str = "classic"        # common/sounds.py BUILTIN key or a Sounds/ folder
+    sound_scroll: str = "soft"         # while holding Up/Down: soft | full | off
+    sound_overrides: dict[str, str] = field(default_factory=dict)  # action -> "pack:sound" | "off"
     theme: str = "classic"      # interface colour theme (ui/themes.py or themes.toml)
     # How theme and boot animation are linked: off | theme_follows_boot |
     # boot_follows_theme. (Replaces the older boolean boot_match_theme.)
@@ -63,6 +69,7 @@ class Config:
     config_path: Path = field(default_factory=Path)  # the arcadia.toml loaded
     roms_dir: Path = field(default_factory=Path)
     games_dir: Path = field(default_factory=Path)
+    sounds_dir: Path = field(default_factory=Path)
     assets_dir: Path = field(default_factory=Path)
     weblinks_path: Path = field(default_factory=Path)
     emulators_path: Path = field(default_factory=Path)
@@ -122,6 +129,7 @@ def load(path: str | Path | None = None, root: Path | None = None) -> Config:
     )
     cfg.roms_dir = cfg.resolve(paths.get("roms", "Roms"))
     cfg.games_dir = cfg.resolve(paths.get("games", "Games"))
+    cfg.sounds_dir = cfg.resolve(paths.get("sounds", "Sounds"))
     cfg.assets_dir = cfg.resolve(paths.get("assets", "assets"))
     cfg.weblinks_path = cfg.resolve(paths.get("weblinks", "config/weblinks.toml"))
     cfg.emulators_path = cfg.resolve(paths.get("emulators", "config/emulators.toml"))
@@ -165,11 +173,26 @@ def load(path: str | Path | None = None, root: Path | None = None) -> Config:
     so = str(ui.get("scoreboard_order", "recent")).strip().lower()
     cfg.scoreboard_order = so if so in ("recent", "az", "score") else "recent"
     cfg.scoreboard_attract = bool(ui.get("scoreboard_attract", True))
+    try:
+        sd = int(ui.get("scoreboard_details", 3))
+    except (TypeError, ValueError):
+        sd = 3
+    cfg.scoreboard_details = sd if sd in (0, 3, 5) else 3
     for key, default in (("attract_boot_seconds", 60), ("attract_scores_seconds", 45)):
         try:
             setattr(cfg, key, max(5, int(ui.get(key, default))))
         except (TypeError, ValueError):
             setattr(cfg, key, default)
+    cfg.sounds = bool(ui.get("sounds", True))
+    try:
+        cfg.sound_volume = max(0, min(100, int(ui.get("sound_volume", 60))))
+    except (TypeError, ValueError):
+        cfg.sound_volume = 60
+    cfg.sound_pack = str(ui.get("sound_pack", "classic")).strip() or "classic"
+    scroll = str(ui.get("sound_scroll", "soft")).strip().lower()
+    cfg.sound_scroll = scroll if scroll in SOUND_SCROLL else "soft"
+    cfg.sound_overrides = {ev: str(ui[f"sound_{ev}"]).strip() for ev in SOUND_EVENTS
+                           if str(ui.get(f"sound_{ev}", "")).strip()}
     cfg.theme = str(ui.get("theme", "classic")).strip() or "classic"
     link = str(ui.get("theme_link", "")).strip().lower()
     if link not in THEME_LINKS:
@@ -181,6 +204,10 @@ def load(path: str | Path | None = None, root: Path | None = None) -> Config:
 
 
 THEME_LINKS = ("off", "theme_follows_boot", "boot_follows_theme")  # = ui/themes.LINKS
+# = common/sounds.EVENTS / SCROLL_MODES (a test checks it)
+SOUND_EVENTS = ("up", "down", "left", "right", "select", "back", "launch", "favorite",
+                "coin", "denied", "type")
+SOUND_SCROLL = ("soft", "full", "off")
 
 
 # Kept in sync with ui/bootscreen.CHOICES (a test checks it); listed here so the

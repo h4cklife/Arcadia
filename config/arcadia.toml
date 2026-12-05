@@ -42,13 +42,25 @@ temps_units = "F"
 #   scoreboard_speed = "slow" | "normal" | "fast"; scoreboard_order = "recent" |
 #   "az" | "score". scoreboard_attract: alternate the boot animation (for
 #   attract_boot_seconds) with a full-screen scoreboard (attract_scores_seconds).
+#   scoreboard_details: top 3 or 5 scores in the game-details panel, 0 = off.
 scoreboard = "tab"
 scoreboard_entries = 5
 scoreboard_speed = "normal"
 scoreboard_order = "recent"
 scoreboard_attract = true
+scoreboard_details = 3
 attract_boot_seconds = 60
 attract_scores_seconds = 45
+# Menu sounds (also F4 Config -> Sounds). sound_pack: classic, 8bit, laser,
+# pinball, or a folder in Sounds/ (scripts/fetch_sounds.py adds the free CC0
+# packs "kenney-interface" and "retro-512"). sound_scroll: the tick while holding
+# Up/Down = "soft" | "full" | "off". One action can use another sound with
+# sound_<action> = "<pack>:<sound>" or "off" (actions: up down left right select
+# back launch favorite coin denied type), e.g. sound_coin = "pinball:coin".
+sounds = true
+sound_volume = 60
+sound_pack = "classic"
+sound_scroll = "soft"
 # Interface colour theme (also F4 Config -> Appearance): classic (default),
 # terminal, amber, synthwave, cyberpunk, dos, handheld, home8bit, redalert,
 # arctic, bubblegum, sunset, lemon, purplehaze, lagoon, miami, vaporwave,
@@ -87,6 +99,7 @@ weblinks = "config/weblinks.toml"
 emulators = "config/emulators.toml"
 overrides = "config/overrides.toml"   # per-item display title / artwork overrides
 deck = "config/deck.toml"             # arcade-deck profile
+sounds = "Sounds"                     # menu sound packs (Sounds/<pack>/)
 
 [play]
 # Default charge applied when a content item does not specify its own policy.

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import queue
 import threading
 
 from ..common import config as cfgmod
@@ -44,6 +45,8 @@ from . import window as winmod
 from .bootscreen import play_boot, resolve_style
 from .idle import IdleTimer
 from .keyrepeat import KeyRepeater
+from .sfx import SoundPlayer
+from ..common import sounds as soundsmod
 from . import temps_view
 from . import scoreboard_view as sb_view
 from ..common import scores as scoresmod
@@ -133,7 +136,7 @@ def build_library_sections(scanned: dict, favorites, categories) -> dict:
 
 
 def _try_launch(item, cfg, client: CreditClient, launchers, set_toast, pygame,
-                win_mode: str = winmod.DEFAULT_MODE, resume=None) -> None:
+                win_mode: str = winmod.DEFAULT_MODE, resume=None, sfx=None) -> None:
     # Charge per-play cost up front; wager games manage their own economy.
     charged = False
     if item.cost_policy == "per_play" and item.cost > 0:
@@ -141,11 +144,21 @@ def _try_launch(item, cfg, client: CreditClient, launchers, set_toast, pygame,
             client.debit(item.cost, reason="play", ref=item.id)
             charged = True
         except CreditDaemonError:
+            if sfx is not None:
+                sfx.play("denied")
             set_toast(f"Insert {cfg.credits.format(item.cost)} to play")
             return
 
     # A ROM/emulator takes over the screen while it runs (a blocking subprocess).
     external = item.kind == ContentKind.ROM
+
+    if sfx is not None:
+        sfx.stop()                          # cut the "select" blip
+        length = sfx.play("launch")
+        if external:
+            if length:                      # let it finish, then free the sound
+                pygame.time.wait(int(min(length, 0.8) * 1000))   # device for the game
+            sfx.suspend()
 
     result = _dispatch_launch(item, launchers, resume)
 
@@ -272,7 +285,8 @@ def main(argv: list[str] | None = None) -> int:
         scoresmod.load_recipes(config_dir / "score_recipes.toml"), save_mgr.store,
         score_book, _crcs_of)
     sb_lock = threading.Lock()
-    sb_state = {"games": [], "version": 0, "rolls": {}, "band": [], "t0": 0, "on": False}
+    sb_state = {"games": [], "version": 0, "rolls": {}, "band": [], "t0": 0, "on": False,
+                "by_key": {}}
 
     def refresh_scores(background: bool = True) -> None:
         def work() -> None:
@@ -284,6 +298,7 @@ def main(argv: list[str] | None = None) -> int:
                     log.exception("scoreboard refresh failed")
                     return
                 sb_state["games"] = games
+                sb_state["by_key"] = {g.item_id: g for g in games}
                 sb_state["band"] = sb_view.band_lines(games)
                 sb_state["version"] += 1
                 sb_state["rolls"] = {}
@@ -292,6 +307,39 @@ def main(argv: list[str] | None = None) -> int:
             threading.Thread(target=work, name="scoreboard", daemon=True).start()
         else:
             work()
+
+    # Top scores in the game-details panel. Matching a game to its recipe can read
+    # the ROM (checksums), so it happens on a worker thread; the panel shows the
+    # block from the next frame on.
+    match_q: "queue.Queue" = queue.Queue()
+    match_pending: set = set()
+
+    def match_worker() -> None:
+        while True:
+            item = match_q.get()
+            with sb_lock:
+                scoreboard.recipe_for(item)
+            match_pending.discard(item.id)
+
+    threading.Thread(target=match_worker, name="score-match", daemon=True).start()
+
+    def panel_scores(item) -> list[tuple[str, str]]:
+        n = cfg.scoreboard_details
+        if (n <= 0 or item.kind != ContentKind.ROM
+                or item.console not in sb_view.RECIPE_CONSOLES):
+            return []
+        r = scoreboard.cached_recipe(item)
+        if r is scoresmod.Scoreboard._UNKNOWN:
+            if item.id not in match_pending:
+                match_pending.add(item.id)
+                match_q.put(item)
+            return []
+        if r is None:
+            return sb_view.panel_lines("no_recipe")
+        key = scoreboard.group_key(item, r)
+        if key in score_book.hidden or item.id in score_book.hidden:
+            return []
+        return sb_view.panel_lines("scores", sb_state["by_key"].get(key), n)
 
     def score_roll(width: int, heading: str = "★  HIGH SCORES  ★"):
         """Cached CreditRoll for the current board, width and theme."""
@@ -317,6 +365,20 @@ def main(argv: list[str] | None = None) -> int:
             elif current > i:
                 model.section_idx -= 1
 
+    def snd_set(key: str, value) -> None:
+        ev = key[len("sound_"):]
+        if key.startswith("sound_") and ev in soundsmod.EVENTS:
+            if value:
+                cfg.sound_overrides[ev] = value
+            else:
+                cfg.sound_overrides.pop(ev, None)
+        else:
+            setattr(cfg, key, value)
+        try:
+            cfgmod.set_ui_value(cfg.config_path, key, value)
+        except OSError as exc:
+            log.warning("could not save %s: %s", key, exc)
+
     def sb_get(key: str):
         return getattr(cfg, key)
 
@@ -335,10 +397,23 @@ def main(argv: list[str] | None = None) -> int:
 
     # Live balance via subscription.
     balance_box = {"value": client.balance()}
-    stop_evt = threading.Event()
-    client.subscribe(lambda b: balance_box.__setitem__("value", b), stop_evt)
+    coin_box = {"n": 0}                     # balance went up -> coin sound (main loop)
 
+    def on_balance(b) -> None:
+        try:
+            if b > balance_box["value"]:
+                coin_box["n"] += 1
+        except TypeError:
+            pass
+        balance_box["value"] = b
+
+    stop_evt = threading.Event()
+    client.subscribe(on_balance, stop_evt)
+
+    pygame.mixer.pre_init(44100, -16, 2, 512)
     pygame.init()
+    # Menu sounds (F4 -> Sounds); silent if there is no audio device.
+    sfx = SoundPlayer(soundsmod.Library.load(cfg.sounds_dir), cfg, pygame.mixer)
     # Window mode: borderless-fullscreen by default (Chrome-F11 style), toggled
     # live with F11. `fs_mode` is the fullscreen variant F11 flips back to.
     win_mode = winmod.resolve_mode(cfg.fullscreen_mode, windowed=args.windowed,
@@ -537,7 +612,10 @@ def main(argv: list[str] | None = None) -> int:
                                  temps_set=set_temps_position,
                                  units_get=lambda: cfg.temps_units,
                                  units_set=set_temps_units,
-                                 sb_get=sb_get, sb_set=sb_set)
+                                 sb_get=sb_get, sb_set=sb_set,
+                                 snd_get=lambda key: getattr(cfg, key), snd_set=snd_set,
+                                 snd_library=lambda: sfx.library,
+                                 snd_preview=sfx.preview)
 
     def run_boot(choice: str, loop: bool = False, stop_after: float | None = None,
                  outcome: dict | None = None) -> bool:
@@ -605,7 +683,7 @@ def main(argv: list[str] | None = None) -> int:
         temp_mon.pause()                    # no sensor polling while a game runs
         try:
             _try_launch(item, cfg, client, launchers, set_toast, pygame, win_mode,
-                        resume=resume)
+                        resume=resume, sfx=sfx)
         finally:
             temp_mon.resume()
         idle.poke()                         # the idle clock restarts after a game
@@ -647,6 +725,7 @@ def main(argv: list[str] | None = None) -> int:
     def toggle_favorite(item) -> None:
         now = favorites.toggle(item.id)
         favorites.save()
+        sfx.play("favorite" if now else "back")
         refresh_library()
         set_toast(f"♥ {item.title} added to Favorites" if now
                   else f"{item.title} removed from Favorites")
@@ -673,9 +752,15 @@ def main(argv: list[str] | None = None) -> int:
     repeater = KeyRepeater()
     focus_lost = {getattr(pygame, "WINDOWFOCUSLOST", -1)}
 
+    nav_sounds = {Action.UP: "up", Action.DOWN: "down", Action.LEFT: "left",
+                  Action.RIGHT: "right", Action.SELECT: "select", Action.BACK: "back"}
+
     running = _boot_ok
     idle.poke()
     while running:
+        if coin_box["n"]:
+            coin_box["n"] = 0
+            sfx.play("coin")
         for ev_attrs in repeater.due(pygame.time.get_ticks() / 1000):
             pygame.event.post(pygame.event.Event(pygame.KEYDOWN, ev_attrs))
         for event in pygame.event.get():
@@ -702,6 +787,17 @@ def main(argv: list[str] | None = None) -> int:
                 elif controls_screen.active or deck_screen.active:
                     repeater.reset()
                     continue
+                # Menu sounds for the player-facing screens (not F1-F3, not the
+                # F-keys; search mode only sounds for moving / choosing / leaving).
+                ev_sound = nav_sounds.get(key_action)
+                if (ev_sound and not (controls_screen.active or artwork_screen.active
+                                      or deck_screen.active)
+                        and not (name[:1] == "f" and name[1:].isdigit())
+                        and not (model.searching and ev_sound in ("left", "right")
+                                 and not (chooser.active or initials.active
+                                          or game_options.active
+                                          or config_screen.active))):
+                    sfx.play(ev_sound, repeat=getattr(event, "arcadia_repeat", False))
                 # Save prompt / picker and initials: deck-drivable, players see these.
                 if chooser.active:
                     done = chooser.handle(key_action)
@@ -760,6 +856,7 @@ def main(argv: list[str] | None = None) -> int:
                     deck_screen.open()
                     continue
                 if name == "f4":
+                    sfx.rescan(cfg.sounds_dir)      # picks up newly added sound packs
                     config_screen.open()
                     continue
                 if name == "f5":
@@ -788,6 +885,7 @@ def main(argv: list[str] | None = None) -> int:
                         model.clear_search()
                     elif event.key == pygame.K_BACKSPACE:
                         model.backspace()
+                        sfx.play("type")
                     elif action == Action.SELECT:
                         selected = model.handle(Action.SELECT)
                         if selected is not None:
@@ -796,6 +894,7 @@ def main(argv: list[str] | None = None) -> int:
                         model.handle(action)
                     elif ch and ch.isprintable() and not ch.isspace():
                         model.append_query(ch)
+                        sfx.play("type")
                 else:
                     if action == Action.QUIT:
                         running = False
@@ -874,7 +973,7 @@ def main(argv: list[str] | None = None) -> int:
             sb_t = (pygame.time.get_ticks() - sb_state["t0"]) / 1000
             speed = sb_view.SPEEDS.get(cfg.scoreboard_speed, 40.0)
             _render(screen, font, big, small, cfg, model, balance_box["value"],
-                    toast, images, info_provider.details,
+                    toast, images, info_provider.details, scores=panel_scores,
                     sb_draw=(lambda scr, rect: score_roll(rect[2]).draw(scr, rect, sb_t, speed))
                     if sb_tab else None,
                     band=sb_state["band"] if cfg.scoreboard in ("band", "both") else None)
@@ -932,7 +1031,7 @@ def _draw_temps(screen, big, small, cfg, balance: int, readings, footer=None,
 
 def _render(screen, font, big, small, cfg, model: MenuModel, balance: int,
             toast, images: ImageCache | None = None, details=None, sb_draw=None,
-            band=None) -> None:
+            band=None, scores=None) -> None:
     import pygame
 
     screen.fill(theme.BG)
@@ -977,7 +1076,7 @@ def _render(screen, font, big, small, cfg, model: MenuModel, balance: int,
         sb_draw(screen, (theme.MARGIN, 150, w - 2 * theme.MARGIN, _h - 150 - 90))
     # Right-hand artwork panel for the highlighted folder/item.
     elif images is not None:
-        _render_art_panel(screen, big, small, cfg, model, images, details)
+        _render_art_panel(screen, big, small, cfg, model, images, details, scores)
 
     top = 210
     bottom_reserve = 90
@@ -1043,7 +1142,7 @@ def _wrap_segments(font, line: str, max_w: int) -> list[str]:
 
 
 def _render_art_panel(screen, big, small, cfg, model: MenuModel,
-                      images: ImageCache, details=None) -> None:
+                      images: ImageCache, details=None, scores=None) -> None:
     """Draw the highlighted folder's logo, or the highlighted item's cover plus its
     details (year · publisher, players · category · rating, series, play stats,
     saves) and — for arcade games — a short description."""
@@ -1058,6 +1157,7 @@ def _render_art_panel(screen, big, small, cfg, model: MenuModel,
 
     lines: list[str] = []
     desc_lines: list[str] = []
+    score_rows: list[tuple[str, str]] = []
     if model.browsing_groups():
         group = model.current_group
         art = group.art if group else ""
@@ -1074,11 +1174,20 @@ def _render_art_panel(screen, big, small, cfg, model: MenuModel,
             # Long detail lines wrap at their " · " separators (pieces stay whole).
             lines = [row for line in lines
                      for row in _wrap_segments(small, line, panel_w - 32)]
+        if item is not None and scores is not None:
+            try:
+                score_rows = scores(item)
+            except Exception:  # noqa: BLE001 - decoration, never fatal
+                score_rows = []
+        if item is not None and details is not None:
             if desc:
-                room = max(0, (panel_h - 70 - 220 - len(lines) * line_h) // line_h - 1)
+                room = max(0, (panel_h - 70 - 220 - (len(lines) + len(score_rows)
+                                                     + (1 if score_rows else 0)) * line_h)
+                           // line_h - 1)
                 desc_lines = _wrap(small, desc, panel_w - 32, min(8, room))
 
-    text_h = (len(lines) + len(desc_lines) + (1 if desc_lines else 0)) * line_h
+    text_h = (len(lines) + len(desc_lines) + (1 if desc_lines else 0)
+              + len(score_rows) + (1 if score_rows else 0)) * line_h
     text_h += 12 if text_h else 0
     art_h = max(160, panel_h - 70 - text_h)
 
@@ -1106,6 +1215,20 @@ def _render_art_panel(screen, big, small, cfg, model: MenuModel,
         surf = small.render(line, True, theme.ACCENT)
         screen.blit(surf, surf.get_rect(midtop=(panel_x + panel_w // 2, y)))
         y += line_h
+    if score_rows:
+        y += line_h // 2
+        # Score rows are one left-aligned block, centred (ranks line up).
+        block_w = max((small.size(t)[0] for st, t in score_rows if st == "row"), default=0)
+        block_x = panel_x + (panel_w - block_w) // 2
+        for style, text in score_rows:
+            colour = {"head": theme.COIN, "row": theme.TEXT}.get(style, theme.TEXT_DIM)
+            surf = small.render(text, True, colour)
+            if style == "row":
+                screen.blit(surf, (block_x, y))
+            else:
+                screen.blit(surf, surf.get_rect(midtop=(panel_x + panel_w // 2, y)))
+            y += line_h
+        y += line_h // 2
     if desc_lines:
         y += line_h // 2
         for line in desc_lines:

@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.3.0 — menu sounds, top scores in game details
+
+- **Menu sounds**: a sound for every menu action (move, tabs, select, back,
+  game start, heart, coin, not enough credits, search typing), on by default.
+  Four built-in packs made by Arcadia's own synthesizer (Classic Arcade, 8-Bit,
+  Laser Blaster, Pinball Bells) plus two free CC0 packs installed into `Sounds/`
+  by `scripts/fetch_sounds.py` (Kenney Interface Sounds, Juhani Junkala's retro
+  collection); your own `.wav` / `.ogg` folders work too. F4 → Sounds: on/off,
+  volume, pack, hold-to-scroll ticks, and any sound for any single action.
+  `install.sh --no-sound-packs`.
+- **Top scores in the game details**: the highlighted game's top 3 (or 5, F4 →
+  Scoreboard → In game details) under its details on the right; "no scores yet"
+  for games with a recipe but no scores, and a pointer to the README's new
+  *Making a score recipe* section (with a ready-to-paste request for Claude Code)
+  for NES / SNES / arcade games without one.
+
 ## v0.2.0 — scoreboard, 2-player scores, free games
 
 - **Hold to scroll**: holding Up or Down keeps scrolling through games, menus

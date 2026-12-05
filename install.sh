@@ -19,6 +19,8 @@
 #   ./install.sh --no-free-games # don't download the free arcade + freeware games
 #   ./install.sh --accept-mame-terms  # accept the free arcade ROMs' non-commercial
 #                                #   terms without being asked
+#   ./install.sh --no-sound-packs  # don't download the free CC0 menu-sound packs
+#                                #   (the built-in sound packs still work)
 #
 # By default, when a supported desktop (XFCE/GNOME) is detected on a non-WSL box,
 # the installer OFFERS to run scripts/harden_cabinet.sh (prompts yes/no); it never
@@ -36,6 +38,7 @@ HARDEN=ask          # ask (prompt if interactive) | yes | no
 WITH_PC_GAMES=1
 WITH_FREE_GAMES=1
 MAME_TERMS=""
+WITH_SOUND_PACKS=1
 for arg in "$@"; do
   case "$arg" in
     --no-os)        WITH_OS=0 ;;
@@ -47,7 +50,8 @@ for arg in "$@"; do
     --no-pc-games)  WITH_PC_GAMES=0 ;;
     --no-free-games) WITH_FREE_GAMES=0 ;;
     --accept-mame-terms) MAME_TERMS="--accept-mame-terms" ;;
-    -h|--help)      sed -n '2,25p' "$0"; exit 0 ;;
+    --no-sound-packs) WITH_SOUND_PACKS=0 ;;
+    -h|--help)      sed -n '2,27p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg (try --help)"; exit 2 ;;
   esac
 done
@@ -150,6 +154,16 @@ if [ "$WITH_FREE_GAMES" -eq 1 ]; then
     warn "some free games failed; re-run: .venv/bin/python scripts/fetch_free_games.py"
 else
   say "Free arcade + freeware games: skipped (--no-free-games)"
+fi
+
+# ---- free menu-sound packs (CC0) -------------------------------------------
+# Kenney "Interface Sounds" + Juhani Junkala's retro collection -> Sounds/.
+if [ "$WITH_SOUND_PACKS" -eq 1 ]; then
+  say "Installing the free CC0 menu-sound packs (opengameart.org)"
+  .venv/bin/python scripts/fetch_sounds.py || \
+    warn "sound packs failed; re-run: .venv/bin/python scripts/fetch_sounds.py"
+else
+  say "Free menu-sound packs: skipped (--no-sound-packs)"
 fi
 
 # ---- serial permissions ----------------------------------------------------

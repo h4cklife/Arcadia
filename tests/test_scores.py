@@ -503,3 +503,64 @@ def test_play_boot_stop_after_reports_timeout():
     out = {}
     assert bs.play_boot(pygame, screen, "neon", loop=True, stop_after=0.2, outcome=out)
     assert out["why"] == "timeout"
+
+
+# -- top scores in the game-details panel ------------------------------------------
+def test_panel_lines_scores_empty_and_no_recipe():
+    from arcadia.ui import scoreboard_view as sbv
+    game = S.BoardGame("nes:arkanoid", "Arkanoid", "NES", [
+        S.Entry(50000), S.Entry(22660, initials="ACE"),
+        S.Entry(6170, initials="ACE"), S.Entry(1670, player=2)])
+    lines = sbv.panel_lines("scores", game, 3)
+    assert lines[0] == ("head", "★  HIGH SCORES  ★")
+    assert [t for _s, t in lines[1:]] == ["1. 50,000  ---", "2. 22,660  ACE",
+                                          "3.  6,170  ACE"]
+    assert sbv.panel_lines("scores", game, 5)[-1] == ("row", "4.  1,670  2UP")
+    assert sbv.panel_lines("scores", None, 3) == [("head", "★  HIGH SCORES  ★"),
+                                                  ("dim", "no scores yet")]
+    assert sbv.panel_lines("no_recipe") == [("dim", t) for t in sbv.NO_RECIPE_NOTE]
+    assert sbv.panel_lines("scores", game, 0) == []
+    assert sbv.panel_lines("no_recipe", n=0) == []
+    assert sbv.panel_lines("hidden", game, 3) == []
+
+
+def test_cached_recipe_never_reads_the_rom(tmp_path):
+    calls = []
+    sb = S.Scoreboard([], None, S.ScoreBook(tmp_path / "b.json"),
+                           lambda it: calls.append(it) or set())
+    it = SimpleNamespace(id="rom:nes:x", console="nes", target=str(tmp_path / "x.nes"),
+                         title="X", metadata={})
+    assert sb.cached_recipe(it) is S.Scoreboard._UNKNOWN and calls == []
+    assert sb.recipe_for(it) is None
+    assert sb.cached_recipe(it) is None
+
+
+def test_scoreboard_details_setting_and_f4_row(tmp_path):
+    from arcadia.common import config as cfgmod
+    (tmp_path / "config").mkdir()
+    p = tmp_path / "config" / "arcadia.toml"
+    p.write_text("[ui]\n")
+    assert cfgmod.load(root=tmp_path).scoreboard_details == 3
+    for raw, want in (("5", 5), ("0", 0), ("4", 3), ('"x"', 3)):
+        p.write_text(f"[ui]\nscoreboard_details = {raw}\n")
+        assert cfgmod.load(root=tmp_path).scoreboard_details == want
+    from arcadia.common import saves as savemod
+    from arcadia.common.categories import CategoryMap
+    from arcadia.hw.controls import Action
+    from arcadia.ui.options_screen import ConfigScreen
+    paths = savemod.RetroArchPaths(tmp_path / "s", tmp_path / "v", info_dirs=[])
+    mgr = savemod.SaveManager(savemod.SaveSettings(),
+                              savemod.SaveStore(paths, lambda c: ""), tmp_path / "o.cfg")
+    st = {"scoreboard": "tab", "scoreboard_entries": 5, "scoreboard_speed": "normal",
+          "scoreboard_order": "recent", "scoreboard_attract": True,
+          "scoreboard_details": 3}
+    scr = ConfigScreen(mgr, CategoryMap(), [], items_provider=lambda: [],
+                       sb_get=lambda k: st[k], sb_set=lambda k, v: st.__setitem__(k, v))
+    scr.open()
+    scr.idx = [r[0] for r in scr.rows].index("sb_details")
+    assert scr._row_text(scr.rows[scr.idx]) == ("In game details", "top 3")
+    seen = []
+    for _ in range(3):
+        scr.handle(Action.RIGHT)
+        seen.append(st["scoreboard_details"])
+    assert seen == [5, 0, 3]

@@ -6,7 +6,7 @@
 front-end where players insert coins, build a credit balance and launch emulated
 console and arcade games, classic PC games, built-in mini-games and web links.
 
-![Version](https://img.shields.io/badge/version-0.2.0-blue)
+![Version](https://img.shields.io/badge/version-0.3.0-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Linux-FCC624?logo=linux&logoColor=black)
@@ -63,6 +63,8 @@ console and arcade games, classic PC games, built-in mini-games and web links.
   high-score files, scrolling like movie credits in a Scoreboard tab, a band at
   the top of the menus, and on the idle screen. Both players of 2-player games
   are recorded, each with their own initials.
+- 🔊 **Menu sounds** — four built-in arcade sound packs plus two free CC0
+  packs, with a sound for every menu action, each one changeable.
 - 🎨 **22 interface themes** and **14 animated boot screens**, optionally linked,
   with an idle "attract mode" that returns to the boot screen.
 - 🕹️ **Arcade deck support** — X-Arcade profile, calibration, a hold-to-exit
@@ -101,6 +103,7 @@ Useful options:
 | `--no-pc-games` | don't download the free PC games (engines still installed) |
 | `--no-free-games` | don't download the free arcade and freeware games |
 | `--accept-mame-terms` | accept the free arcade ROMs' non-commercial terms without being asked |
+| `--no-sound-packs` | don't download the free CC0 menu-sound packs (built-in sounds still work) |
 | `--harden` / `--no-harden` | apply / never offer the desktop-shortcut hardening |
 | `--skip-tests` | don't run pytest at the end |
 
@@ -301,6 +304,28 @@ Arcadia returns to the looping boot screen; any button brings the menu back.
 Never during a game or while F1–F5 is open. Set it in **F4 → Boot screen →
 Return to boot screen** (Off, 1–30 minutes) or `[ui] idle_boot_minutes`.
 
+### Menu sounds
+
+The menus click, blip and chime: moving up / down, switching tabs, selecting,
+going back, starting a game, hearting a game, a coin going in, not enough
+credits, and typing a search. On by default; **F4 → Sounds**:
+
+- **Menu sounds** on / off, **Volume** (0–100%).
+- **Sound pack** — built in: *Classic Arcade*, *8-Bit*, *Laser Blaster*,
+  *Pinball Bells* (made by Arcadia's own synthesizer, no files). The installer
+  adds two free CC0 packs to `Sounds/`: *Kenney Interface* (Kenney's "Interface
+  Sounds") and *Retro 512* (Juhani Junkala's retro collection).
+- **Holding ▲ / ▼** — the tick while holding to scroll: *soft*, *full volume* or
+  *silent*.
+- **One row per action** — ◀ / ▶ picks any sound from any pack (or *silent*) for
+  just that action; Enter plays it. *Pack sound* follows the chosen pack.
+
+Settings: `[ui] sounds`, `sound_volume`, `sound_pack`, `sound_scroll` and
+`sound_<action> = "<pack>:<sound>"` (e.g. `sound_coin = "pinball:coin"`). Your own
+packs: a folder of `.wav` / `.ogg` files in `Sounds/` (see
+[Sounds/README.md](Sounds/README.md)). Arcadia lets go of the sound device while
+a game runs, so menu sounds never get in a game's way.
+
 ### Screen temperatures
 
 The menu and F4 / F5 screens show `CPU · GPU · SSD` temperatures, updated every
@@ -366,11 +391,15 @@ entry); otherwise player 2 shows as `2UP`. One-player games ask once, as before.
 - **Band** — one line at a time rolls through the top bar of every menu.
 - **Idle screen** — the boot animation and a full-screen scoreboard take turns
   (`attract_boot_seconds` / `attract_scores_seconds`) until a button is pressed.
+- **Game details** — the highlighted game's top 3 sit under its details on the
+  right ("no scores yet" until it has some). NES, SNES and arcade games without a
+  recipe say so, pointing here: see [Making a score recipe](#making-a-score-recipe).
 
 **F4 → Scoreboard**: show as *Tab*, *Band*, *Tab + band* or *Off*; scores per game
 (3–5); scroll speed; game order (recently played, A–Z, highest score); alternate
-with the boot animation on / off (`[ui] scoreboard`, `scoreboard_entries`,
-`scoreboard_speed`, `scoreboard_order`, `scoreboard_attract`). **F5** on a game: hide it from the scoreboard or
+with the boot animation on / off; in game details *top 3*, *top 5* or *off*
+(`[ui] scoreboard`, `scoreboard_entries`, `scoreboard_speed`, `scoreboard_order`,
+`scoreboard_attract`, `scoreboard_details`). **F5** on a game: hide it from the scoreboard or
 clear Arcadia's recorded scores (the game's own table is never changed).
 
 Each game needs a *recipe* in `config/score_recipes.toml` — where its score,
@@ -380,9 +409,44 @@ level and table are in memory and how they're encoded — matched by ROM checksu
 Pac-Man and Asteroids. Scores need the game's save mode on (or MAME's high-score
 saving for arcade games).
 
-To work out a recipe for another game, `scripts/libretro_probe.py` runs a game
+#### Making a score recipe
+
+A recipe tells Arcadia where a game keeps its score in memory. Finding that
+takes some detective work — running the game, watching its memory as the score
+changes, and checking the result against real saves — which an AI coding
+assistant such as [Claude Code](https://claude.com/claude-code) can do for you in
+this repository. `scripts/libretro_probe.py` is the tool for it: it runs a game
 off-screen in its libretro core with scripted input, saving screenshots and
 reading or writing its memory (no window or sound).
+
+Recipes work for **NES, SNES and arcade (MAME)** games. Before you ask, play the
+game once with its save mode on (F5 → save mode) and quit with a score on screen,
+so there's a real save to check against. Then open Claude Code in the Arcadia
+folder and paste this, filled in:
+
+```text
+Please write an Arcadia Scoreboard recipe for this game.
+
+Game: <title, e.g. "Galaxian">
+Console: <NES / SNES / arcade>
+ROM file: <e.g. Roms/nes/Galaxian.nes>
+Players: <1 player / 2 players taking turns / 2 players at once>
+Where the score shows on screen: <e.g. "top left, 1UP 004250">
+High-score table: <does the game keep a top-scores list? can players enter a name?>
+My save to check against: <e.g. "my latest save shows 4,250 for player 1">
+
+Find where the game keeps the current score (and player 2's, if it has two
+players) and its high-score table if it has one, using scripts/libretro_probe.py
+off-screen. Add the recipe to config/score_recipes.toml following the format in
+its header, add a test to tests/test_scores.py, check it against my save states,
+and update the README's list of included recipes. Don't play sound or show
+anything on the screen.
+```
+
+A recipe is a few lines of TOML — the format (score encodings, screen-memory
+reads, 2-player fields) is documented at the top of `config/score_recipes.toml`
+if you'd rather write one by hand. Some games keep no score worth reading (puzzle
+games like Kickle Cubicle, party games like Mr. Boom); those are left out.
 
 ### Game details
 
@@ -520,6 +584,7 @@ the coin → credit map, play costs and the `[coin_acceptor]` backend:
 | `config/overrides.toml` | rename games / consoles, swap artwork |
 | `config/themes.toml` | your own colour themes |
 | `config/score_recipes.toml` | where each game keeps its score (Scoreboard) |
+| `Sounds/` | menu sound packs (downloaded CC0 packs and your own) |
 | `config/weblinks.toml` | your Web-section sites — copy `config/weblinks.example.toml` |
 
 Created as you use Arcadia (kept out of git): `favorites.toml`, `saves.toml`,
@@ -540,7 +605,7 @@ src/arcadia/
   launchers/  web, rom (RetroArch), game (mini-games)
   sdk/        mini-game runtime
   ui/         pygame front-end, menu, screens, themes, boot animations
-Roms/  Games/  config/  scripts/  firmware/  systemd/  tests/
+Roms/  Games/  Sounds/  config/  scripts/  firmware/  systemd/  tests/
 ```
 
 ## Legal
@@ -552,7 +617,8 @@ Roms/  Games/  config/  scripts/  firmware/  systemd/  tests/
 - **No games are included.** Use ROMs and game data you own or that are freely
   distributable. The installer only downloads the shareware episodes of Doom,
   Wolfenstein 3D and Quake (freely redistributable by their publishers),
-  Freedoom (BSD license), freeware and open-source games from the libretro
+  Freedoom (BSD license), CC0 menu sounds from OpenGameArt.org (Kenney, Juhani
+  Junkala), freeware and open-source games from the libretro
   buildbot, a GPL test ROM, and — only if you accept their terms — arcade ROMs
   their owners released for free, non-commercial use, straight from mamedev.org.
 - **Coin-operated and wagering features** are provided for home and hobby use.

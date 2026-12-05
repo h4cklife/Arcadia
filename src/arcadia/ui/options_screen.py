@@ -28,6 +28,7 @@ from . import themes as themes_mod
 from . import idle as idle_mod
 from . import temps_view
 from . import scoreboard_view as sb_view
+from ..common import sounds as snd_mod
 
 
 def _cycle(options: list, current, step: int):
@@ -396,15 +397,16 @@ class GameOptionsScreen(_RowScreen):
 class ConfigScreen(_RowScreen):
     title = "CONFIG"
     close_keys = ("f4",)
-    footer = ("↑/↓ move   ◀/▶ or Enter: change   Enter on a game: its options   "
-              "F4/Esc: close")
+    footer = ("↑/↓ move   ◀/▶ or Enter: change   Enter on a game: its options, "
+              "on a sound: play it   F4/Esc: close")
 
     def __init__(self, saves, categories, consoles, items_provider,
                  boot_get=None, boot_set=None, loop_get=None, loop_set=None,
                  themes=None, theme_get=None, theme_set=None,
                  link_get=None, link_set=None, active_theme_get=None,
                  idle_get=None, idle_set=None, temps_get=None, temps_set=None,
-                 units_get=None, units_set=None, sb_get=None, sb_set=None) -> None:
+                 units_get=None, units_set=None, sb_get=None, sb_set=None,
+                 snd_get=None, snd_set=None, snd_library=None, snd_preview=None) -> None:
         super().__init__()
         self.saves = saves
         self.categories = categories
@@ -428,6 +430,10 @@ class ConfigScreen(_RowScreen):
         self.units_set = units_set
         self.sb_get = sb_get                # (key) -> scoreboard setting
         self.sb_set = sb_set                # (key, value) -> None, persists it
+        self.snd_get = snd_get              # (key) -> sound setting (sounds, sound_volume…)
+        self.snd_set = snd_set              # (key, value) -> None, persists it
+        self.snd_library = snd_library      # () -> sounds.Library
+        self.snd_preview = snd_preview      # (choice "pack:sound" | None) -> None
 
     def open(self, keep_position: bool = False) -> None:
         self.status = ""
@@ -444,13 +450,18 @@ class ConfigScreen(_RowScreen):
             rows += [("header", "APPEARANCE"), ("theme",)]
             if self.link_get is not None:
                 rows.append(("link",))
+        if self.snd_get is not None and self.snd_library is not None:
+            rows += [("header", "SOUNDS (menu sounds — Enter on an action plays it)"),
+                     ("snd_on",), ("snd_vol",), ("snd_pack",), ("snd_scroll",)]
+            rows += [("snd_ev", ev) for ev in snd_mod.EVENTS]
         if self.temps_get is not None:
             rows += [("header", "SCREEN TEMPERATURES (CPU / GPU / SSD)"), ("temps_pos",)]
             if self.units_get is not None:
                 rows.append(("temps_units",))
         if self.sb_get is not None:
             rows += [("header", "SCOREBOARD (high scores from saves)"), ("sb_display",),
-                     ("sb_entries",), ("sb_speed",), ("sb_order",), ("sb_attract",)]
+                     ("sb_entries",), ("sb_speed",), ("sb_order",), ("sb_attract",),
+                     ("sb_details",)]
         if self.boot_get is not None:
             rows += [("header", "BOOT SCREEN"), ("boot",)]
             if self.loop_get is not None:
@@ -522,6 +533,27 @@ class ConfigScreen(_RowScreen):
         if kind == "sb_attract":
             return "Alternate with boot animation", (
                 "on (when idle)" if self.sb_get("scoreboard_attract") else "off")
+        if kind == "snd_on":
+            return "Menu sounds", "on" if self.snd_get("sounds") else "off"
+        if kind == "snd_vol":
+            return "Volume", f"{self.snd_get('sound_volume')}%"
+        if kind == "snd_pack":
+            return "Sound pack", self.snd_library().pack_name(self.snd_get("sound_pack"))
+        if kind == "snd_scroll":
+            return "Holding ▲ / ▼", snd_mod.SCROLL_LABELS.get(self.snd_get("sound_scroll"), "?")
+        if kind == "snd_ev":
+            lib = self.snd_library()
+            ev = row[1]
+            cur = self._snd_override(ev)
+            if cur == "":
+                now = lib.resolve(ev, self.snd_get("sound_pack"))
+                value = f"pack sound ({lib.label(now)})" if now else "pack sound"
+            else:
+                value = lib.label(cur) if (cur == "off" or lib.exists(cur)) else "pack sound"
+            return f"  {snd_mod.EVENT_LABELS[ev]}", value
+        if kind == "sb_details":
+            return "In game details", sb_view.DETAILS_LABELS.get(
+                self.sb_get("scoreboard_details"), "?")
         if kind == "temps_pos":
             return "Show temperatures", temps_view.POSITION_LABELS.get(self.temps_get(), "?")
         if kind == "temps_units":
@@ -573,9 +605,52 @@ class ConfigScreen(_RowScreen):
                                  border_radius=4)
                 x += size + 8
 
+    def _snd_override(self, ev: str) -> str:
+        return (self.snd_get("sound_overrides") or {}).get(ev, "")
+
+    def _snd_activate(self, row, step, is_select) -> None:
+        kind = row[0]
+        lib = self.snd_library()
+        preview = self.snd_preview or (lambda c: None)
+        pack = self.snd_get("sound_pack")
+        if kind == "snd_on":
+            on = not self.snd_get("sounds")
+            self.snd_set("sounds", on)
+            self.status = f"menu sounds {'on' if on else 'off'} (saved)"
+            if on:
+                preview(lib.resolve("select", pack))
+        elif kind == "snd_vol":
+            vol = max(0, min(100, self.snd_get("sound_volume") + 10 * step))
+            if is_select and self.snd_get("sound_volume") >= 100:
+                vol = 0                                 # Enter wraps 100 -> 0
+            self.snd_set("sound_volume", vol)
+            self.status = f"volume {vol}% (saved)"
+            preview(lib.resolve("select", pack))
+        elif kind == "snd_pack":
+            new = _cycle(lib.pack_keys(), pack, step)
+            self.snd_set("sound_pack", new)
+            self.status = f"sound pack: {lib.pack_name(new)} (saved)"
+            preview(lib.resolve("select", new))
+        elif kind == "snd_scroll":
+            new = _cycle(list(snd_mod.SCROLL_MODES), self.snd_get("sound_scroll"), step)
+            self.snd_set("sound_scroll", new)
+            self.status = f"while holding up/down: {snd_mod.SCROLL_LABELS[new]} (saved)"
+        elif kind == "snd_ev":
+            ev = row[1]
+            cur = self._snd_override(ev)
+            if not is_select:                           # ◀ / ▶ pick another sound
+                cur = _cycle(lib.choices(ev), cur, step)
+                self.snd_set(f"sound_{ev}", cur)
+                self.status = (f"{snd_mod.EVENT_LABELS[ev].lower()}: {lib.label(cur)} "
+                               "(saved)")
+            preview(lib.resolve(ev, pack, cur))         # Enter: just listen
+
     def _activate(self, row, step, is_select):
         kind = row[0]
         settings = self.saves.settings
+        if kind.startswith("snd_"):
+            self._snd_activate(row, step, is_select)
+            return None
         if kind == "theme":
             keys = list(self.themes)
             new = _cycle(keys, self.theme_get(), step)
@@ -616,6 +691,10 @@ class ConfigScreen(_RowScreen):
             self.sb_set("scoreboard_attract", new)
             self.status = ("idle screen alternates boot animation and scoreboard (saved)"
                            if new else "idle screen shows only the boot animation (saved)")
+        elif kind == "sb_details":
+            new = _cycle(list(sb_view.DETAILS), self.sb_get("scoreboard_details"), step)
+            self.sb_set("scoreboard_details", new)
+            self.status = f"game details: {sb_view.DETAILS_LABELS[new]} (saved)"
         elif kind == "temps_pos":
             new = _cycle(list(temps_view.POSITIONS), self.temps_get(), step)
             self.temps_set(new)

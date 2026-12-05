@@ -1,0 +1,5 @@
+# Downloaded and personal sound packs stay local (scripts/fetch_sounds.py
+# re-creates the free ones). Only this file and the README are tracked.
+*
+!.gitignore
+!README.md

@@ -16,6 +16,31 @@ SPEEDS = {"slow": 25.0, "normal": 40.0, "fast": 65.0}        # pixels / second
 SPEED_LABELS = {"slow": "Slow", "normal": "Normal", "fast": "Fast"}
 ORDERS = ("recent", "az", "score")
 ORDER_LABELS = {"recent": "Recently played", "az": "A–Z", "score": "Highest score"}
+DETAILS = (3, 5, 0)                     # top N in the game-details panel
+DETAILS_LABELS = {3: "top 3", 5: "top 5", 0: "off"}
+# Consoles a score recipe can be written for (save states / MAME .hi files).
+RECIPE_CONSOLES = ("nes", "snes", "arcade")
+NO_RECIPE_NOTE = ("No score recipe for this game", "README: Making a score recipe")
+
+
+def panel_lines(status: str, game=None, n: int = 3) -> list[tuple[str, str]]:
+    """(style, text) lines for the game-details panel. ``status``: "scores" (the
+    game's BoardGame, or None if nothing recorded yet), "no_recipe", or anything
+    else (nothing shown). Styles: head | row | dim."""
+    if n <= 0:
+        return []
+    if status == "no_recipe":
+        return [("dim", NO_RECIPE_NOTE[0]), ("dim", NO_RECIPE_NOTE[1])]
+    if status != "scores":
+        return []
+    out = [("head", "★  HIGH SCORES  ★")]
+    entries = list(game.entries[:n]) if game is not None else []
+    if not entries:
+        return out + [("dim", "no scores yet")]
+    width = max(len(f"{e.score:,}") for e in entries)
+    for i, e in enumerate(entries, 1):
+        out.append(("row", f"{i}. {f'{e.score:,}':>{width}}  {e.label()[:12]}"))
+    return out
 BAND_SECONDS = 3.0        # each band line stays this long, then rolls up
 EMPTY = "No high scores yet — play a game, quit, and its score lands here."
 
