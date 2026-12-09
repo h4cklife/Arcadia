@@ -11,10 +11,20 @@
 # Select all keep working exactly as in every other game. Nothing is written to
 # your RetroArch settings or remap folder.
 #
+# On a joystick-kind deck (e.g. DragonWise), use `joy_flippers` instead of
+# `flippers`: its keys are deck control ids (e.g. p1_l2, p2_l2) — any number of
+# controls, even from different players/boards, can target the same action.
+# Arcadia injects one shared virtual keystroke per target via a uinput bridge
+# (hw/key_bridge.py) and adds it as an extra keyboard bind, so the stick's own
+# binding for that target is left untouched — same "replaces nothing"
+# guarantee as the mouse-click path (this is also why two independent
+# joysticks CAN share one action here, unlike RetroArch's native joypad
+# binding, which allows only one physical pad per player slot).
+#
 # PC Games: B7 / B8 = previous / next weapon and B4 = fire, in Doom (PrBoom) and
 # Wolfenstein 3D (ECWolf). Applied automatically to every PC game.
 #
-# Sources: mouse_left / mouse_right / mouse_middle, or a deck control id (e.g.
+# Sources: mouse_left / mouse_right / mouse_middle, a deck control id (e.g.
 # p1_b7) — keyboard sources use the spare L2/R2 + a per-game remap, unless the
 # layout says direct = true (bound straight to the target, per launch only).
 # Targets: up down left right a b x y l r l2 r2 l3 r3 select start.
@@ -33,10 +43,14 @@ message = "Pinball controls: side click buttons = flippers"
 [layout.pinball.console.nes]
 # NES Pinball / Pinball Quest: control pad = left flipper, A = right flipper.
 flippers = { mouse_left = "left", mouse_right = "a" }
+# Joystick deck (e.g. DragonWise): P1's board (L2 and R2) = left flipper;
+# P2's board (L2 and R2) = right flipper.
+joy_flippers = { p1_l2 = "left", p1_r2 = "left", p2_l2 = "a", p2_r2 = "a" }
 
 [layout.pinball.console.snes]
 # SNES pinball games normally use the L / R shoulder buttons (please verify).
 flippers = { mouse_left = "l", mouse_right = "r" }
+joy_flippers = { p1_l2 = "l", p1_r2 = "l", p2_l2 = "r", p2_r2 = "r" }
 
 [layout.pc]
 name = "PC Games (B4 fire, B7/B8 weapons)"

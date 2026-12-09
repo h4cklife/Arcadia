@@ -17,13 +17,14 @@ from pathlib import Path
 # RetroArch player-1 buttons we expose, in display order, with friendly labels.
 RETRO_BUTTONS: tuple[str, ...] = (
     "up", "down", "left", "right",
-    "a", "b", "x", "y", "l", "r", "start", "select",
+    "a", "b", "x", "y", "l", "r", "l2", "r2", "start", "select",
 )
 
 BUTTON_LABELS: dict[str, str] = {
     "up": "D-pad Up", "down": "D-pad Down", "left": "D-pad Left",
     "right": "D-pad Right", "a": "A button", "b": "B button",
     "x": "X button", "y": "Y button", "l": "L shoulder", "r": "R shoulder",
+    "l2": "L2 trigger", "r2": "R2 trigger",
     "start": "Start", "select": "Select",
 }
 
@@ -262,6 +263,53 @@ def to_toml(imap: EmulatorInputMap) -> str:
 def write_overlay(imap: EmulatorInputMap, cfg_path: str | Path) -> None:
     """Write the RetroArch overlay cfg to ``cfg_path``."""
     Path(cfg_path).write_text(to_retroarch_cfg(imap))
+
+
+@dataclass
+class JoypadInputMap:
+    """RetroArch button -> native joypad bind, for player 1 (and optionally 2).
+
+    Used for a "joystick"-kind deck (a true HID joystick/gamepad), where
+    RetroArch reads the physical device directly — a keyboard bind (as
+    :class:`EmulatorInputMap` writes) can't represent that at all.
+
+    Each bind is ``("btn", "<index>")`` (a joypad button), ``("btn",
+    "h<hat>up"/"down"/"left"/"right")`` (a hat, bound in the *button* slot —
+    RetroArch's own convention), or ``("axis", "+<n>"/"-<n>")`` (a signed
+    analog axis). ``p1_joypad_index``/``p2_joypad_index`` pin which physical
+    joypad (by RetroArch's own enumeration order) each player's binds use —
+    required whenever more than one joypad is connected.
+
+    This cfg syntax is corroborated by multiple independent community
+    references (RetroPie forum configs, libretro's autoconfig guide) but not
+    a single official docs page — if a bind doesn't take effect, check
+    RetroArch's own Settings -> Input -> Port Controls menu to read back what
+    it actually bound, which is the authoritative check.
+    """
+
+    player1: dict[str, tuple[str, str]] = field(default_factory=dict)
+    player2: dict[str, tuple[str, str]] = field(default_factory=dict)
+    p1_joypad_index: int | None = None
+    p2_joypad_index: int | None = None
+
+
+def to_retroarch_joypad_cfg(jmap: JoypadInputMap) -> str:
+    """Render the joypad overlay RetroArch reads via ``--appendconfig``."""
+    lines = ["# Arcadia emulator-input overlay: native joypad binds (joystick deck).",
+             "# Generated — edit the joystick deck profile (F3) and re-apply."]
+    for player, mapping, idx in (("player1", jmap.player1, jmap.p1_joypad_index),
+                                 ("player2", jmap.player2, jmap.p2_joypad_index)):
+        if idx is not None:
+            lines.append(f'input_{player}_joypad_index = "{idx}"')
+        for btn, (kind, spec) in mapping.items():
+            suffix = "btn" if kind == "btn" else "axis"
+            lines.append(f'input_{player}_{btn}_{suffix} = "{spec}"')
+    return "\n".join(lines) + "\n"
+
+
+def write_joypad_overlay(jmap: JoypadInputMap, cfg_path: str | Path) -> None:
+    """Write the RetroArch joypad overlay cfg to ``cfg_path``."""
+    Path(cfg_path).write_text(to_retroarch_joypad_cfg(jmap))
 
 
 def save_source(imap: EmulatorInputMap, toml_path: str | Path) -> None:

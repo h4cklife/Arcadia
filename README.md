@@ -6,7 +6,7 @@
 front-end where players insert coins, build a credit balance and launch emulated
 console and arcade games, classic PC games, built-in mini-games and web links.
 
-![Version](https://img.shields.io/badge/version-0.3.0-blue)
+![Version](https://img.shields.io/badge/version-0.4.0-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-Linux-FCC624?logo=linux&logoColor=black)
@@ -68,7 +68,9 @@ console and arcade games, classic PC games, built-in mini-games and web links.
 - 🎨 **22 interface themes** and **14 animated boot screens**, optionally linked,
   with an idle "attract mode" that returns to the boot screen.
 - 🕹️ **Arcade deck support** — X-Arcade profile, calibration, a hold-to-exit
-  combo, pinball flippers on the side buttons and a PC-games layout.
+  combo, pinball flippers on the side buttons and a PC-games layout; also a
+  native joystick/gamepad profile for non-keyboard encoder boards, with
+  per-player device assignment for two identical boards.
 - 🌡️ **Temperatures** — CPU, GPU and SSD readout on the menu and settings
   screens.
 - 🧰 **One-step installer** for apt-based Linux, with an optional
@@ -304,6 +306,61 @@ Arcadia returns to the looping boot screen; any button brings the menu back.
 Never during a game or while F1–F5 is open. Set it in **F4 → Boot screen →
 Return to boot screen** (Off, 1–30 minutes) or `[ui] idle_boot_minutes`.
 
+#### Attract-mode game demos
+
+Alongside the boot animation, Arcadia can launch real games during idle so
+their own **built-in demo** plays — classic titles like Super Mario Bros.,
+Pac-Man and Galaga show one automatically if left alone at the title screen.
+Arcadia just launches the ROM and leaves it running; it never records or
+simulates input. A single keypress (or coin) returns to the menu, and it
+never costs a credit, writes a save, or affects the Scoreboard — save and
+state files are redirected to a scratch folder for the duration.
+
+Add or remove a game right from the menu: highlight it and press **F5 →
+Attract demo** (on/off). That's the easiest way day-to-day; it edits
+`config/attract_demos.toml` for you. Turn the whole feature on/off and pick
+the default dwell time (15 / 25 / 40 / 60s) in **F4 → Attract demos** — those
+two rows only appear once at least one game is in the rotation.
+
+Hand-editing `config/attract_demos.toml` still works too, and is the only way
+to set a **per-game** dwell time override (F5 only adds/removes; it doesn't
+offer a per-game timer):
+
+```toml
+seconds = 25                              # default dwell time per game
+[[game]]
+id = "rom:nes:Super Mario Bros"           # see F5 on a game, or Roms/<console>/
+[[game]]
+id = "rom:nes:Pacman"
+seconds = 40                              # optional per-game override
+```
+
+A hand-edit to the file is picked up live — F5 additions appear in F4
+immediately, but editing the file directly while Arcadia is running still
+needs a restart.
+
+**Not every game has a built-in demo** — some just sit at a static title
+screen, in which case a configured game wastes a turn in the rotation; if a
+game you add never shows anything moving, remove it. To check one without
+tying up the cabinet, open Claude Code in the Arcadia folder and paste this,
+filled in:
+
+```text
+Please check whether this game has a built-in attract-mode demo.
+
+Game: <title, e.g. "Pac-Man">
+Console: <NES / SNES / arcade>
+ROM file: <e.g. Roms/nes/Pacman.nes>
+
+Run it off-screen with scripts/libretro_probe.py, holding no input, for at
+least 30-40 seconds of emulated frames, sampling a few frames along the way
+(lit_fraction() or a few PNGs) to see whether the screen keeps changing on its
+own after the title screen would normally go static. Tell me whether it has a
+demo, and roughly how many seconds of idle it takes before the demo starts, so
+I can set a sensible `seconds` in config/attract_demos.toml. Don't play sound
+or show anything on the screen.
+```
+
 ### Menu sounds
 
 The menus click, blip and chime: moving up / down, switching tabs, selecting,
@@ -514,6 +571,30 @@ buttons insert coins. **F3** opens the deck screen:
 **F1** shows and rebinds Arcadia's menu keys (`config/controls.toml`) and the
 emulator's player buttons (`config/emulator_input.toml` → overlay applied at launch).
 
+### Native joystick / gamepad decks
+
+A deck like the X-Arcade is a keyboard HID — it just types. A generic arcade
+button-encoder board (e.g. a "DragonRise"-chipset board) is a **true joystick**
+instead: Linux sees it as a joystick device, not a keyboard, so it sends no
+keystrokes at all — pressing it does nothing in a text editor, by design.
+**F4 → Deck profile** switches between `xarcade` / `joystick` / `none` (saved
+immediately; takes effect on the next restart, since the deck is wired up
+once at startup). Pick `joystick` for this kind of board, or any other USB
+gamepad — **F3** then shows two extra steps:
+
+- **P1 device / P2 device** — press Enter, then press any button on the
+  physical board that should be that player. Two boards of the same model
+  report the identical name/vendor/product id, so this is the only reliable
+  way to tell them apart; it's pinned by physical USB port, so it survives a
+  reboot as long as each board stays wired to the same port.
+- **Calibrate** each control the same way as a keyboard deck, except you press
+  the real button/stick instead of a keyboard key.
+- **Apply** writes RetroArch's native joypad binds (not a keyboard overlay) —
+  if a bind doesn't seem to take, RetroArch's own Settings → Input → Port
+  Controls menu shows what it actually bound.
+
+P1 drives the menu exactly like a keyboard deck's P1 side; P2 does not.
+
 ### Exit a game from the deck
 
 **Hold P1 Start + P2 Start for 1.5 seconds** to quit the running game ("Hold to
@@ -529,9 +610,17 @@ Defined in `config/control_layouts.toml`, applied per launch only (your RetroArc
 settings are never changed). Per game: **F5 → Control layout** (Auto / Standard /
 a layout).
 
-- **Pinball** — the deck's two side **mouse-click** buttons become the flippers
-  for games in the Pinball category (NES: D-pad Left / A; SNES: L / R). They are
-  added as extra bindings, so every other button keeps working.
+- **Pinball** — on an X-Arcade/keyboard deck, the deck's two side
+  **mouse-click** buttons become the flippers for games in the Pinball
+  category (NES: D-pad Left / A; SNES: L / R), added as extra bindings so
+  every other button keeps working. On a joystick deck (e.g. DragonRise),
+  **P1's L2 and R2 work the left flipper and P2's L2 and R2 work the right
+  one** — calibrate them in F3 like any other button. Two separate boards
+  can't both drive one player's native RetroArch input directly, so Arcadia
+  bridges the flippers through a small virtual-keyboard device
+  (`/dev/uinput`, sending Insert / Home) — `install.sh` sets up the one-time
+  permission it needs. Either way, nothing about the stick's own binding is
+  disturbed.
 - **PC games** — B4 fires and B7 / B8 switch weapons in Doom and Wolfenstein 3D.
   In Quake, B4 fires, B8 switches weapon and B1 jumps (Quake has no
   previous-weapon button, so B7 does nothing):
@@ -579,11 +668,12 @@ the coin → credit map, play costs and the `[coin_acceptor]` backend:
 | `config/emulators.toml` | consoles → RetroArch cores / extensions |
 | `config/controls.toml` | menu key map (F1) |
 | `config/emulator_input.toml` | emulator player-1 buttons (F1) |
-| `config/deck.toml` | arcade deck profile, calibration, exit combo (F3) |
+| `config/deck.toml` | arcade deck profile, calibration, exit combo, joystick device pinning (F3) |
 | `config/control_layouts.toml` | per-game control layouts (pinball, PC games) |
 | `config/overrides.toml` | rename games / consoles, swap artwork |
 | `config/themes.toml` | your own colour themes |
 | `config/score_recipes.toml` | where each game keeps its score (Scoreboard) |
+| `config/attract_demos.toml` | games to launch during idle for their own built-in demo (F4) |
 | `Sounds/` | menu sound packs (downloaded CC0 packs and your own) |
 | `config/weblinks.toml` | your Web-section sites — copy `config/weblinks.example.toml` |
 

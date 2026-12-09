@@ -73,3 +73,126 @@ def test_unknown_profile_with_custom_keys(tmp_path):
     assert p.name == "mystery"
     assert p.key_of("boom") == "b"
     assert p.action_for_key("b") == Action.SELECT
+
+
+# -- joystick-kind profile -----------------------------------------------------------
+def _joystick() -> DeckProfile:
+    return builtin_profiles()["joystick"]
+
+
+def test_joystick_profile_kind_and_menu_keymap():
+    p = _joystick()
+    assert p.kind == "joystick"
+    km = p.menu_keymap()
+    # Menu dispatch works exactly like a keyboard deck: it only ever sees the
+    # control's virtual convention key, never the raw joystick signal.
+    assert km["up"] == Action.UP and km["return"] == Action.SELECT
+    assert p.action_for_key("return") == Action.SELECT
+
+
+def test_joystick_control_for_joy_lookup():
+    p = _joystick()
+    c = p.control_for_joy("p1", "hat", "0:up")
+    assert c is not None and c.id == "p1_up"
+    assert p.control_for_joy("p1", "button", "0") is not None
+    assert p.control_for_joy("p2", "hat", "0:up") is not None     # P2 is independent
+    assert p.control_for_joy("p1", "button", "99") is None
+
+
+def test_joystick_calibration_changes_joy_and_action():
+    p = _joystick()
+    assert p.set_joy("p1_start", "p1", "button", "11") is True
+    c = p.control_for_joy("p1", "button", "11")
+    assert c is not None and c.id == "p1_start"
+    assert p.control_for_joy("p1", "button", "9") is None          # old code no longer matches
+    assert p.set_joy("nope", "p1", "button", "1") is False         # unknown control
+
+
+def test_joystick_emulator_input_is_joypad_map():
+    imap = _joystick().emulator_input(p1_joypad_index=0, p2_joypad_index=1)
+    assert imap.player1["up"] == ("btn", "h0up")
+    assert imap.player1["a"] == ("btn", "1")           # P1 Button 2 (index 1)
+    assert imap.player2["left"] == ("btn", "h0left")
+    assert imap.p1_joypad_index == 0 and imap.p2_joypad_index == 1
+
+
+def test_joystick_save_then_load_round_trips_joy_and_pins(tmp_path):
+    p = _joystick()
+    p.set_joy("p1_b1", "p1", "button", "11")
+    p.joy_pins["p1"] = "usb-0000:00:14.0-1/input0"
+    p.joy_pins["p2"] = "usb-0000:00:14.0-5/input0"
+    path = tmp_path / "deck.toml"
+    save_deck(p, path)
+
+    loaded = load_deck(path)
+    assert loaded.name == "joystick" and loaded.kind == "joystick"
+    assert loaded.control_for_joy("p1", "button", "11").id == "p1_b1"
+    assert loaded.joy_pins == {"p1": "usb-0000:00:14.0-1/input0",
+                               "p2": "usb-0000:00:14.0-5/input0"}
+
+
+def test_joystick_l2_r2_controls_exist_and_round_trip(tmp_path):
+    p = _joystick()
+    assert p.control("p1_l2") is not None and p.control("p1_r2") is not None
+    assert p.control("p2_l2") is not None and p.control("p2_r2") is not None
+    assert p.control_for_joy("p1", "button", "10").id == "p1_l2"
+    assert p.control_for_joy("p1", "button", "11").id == "p1_r2"
+
+    p.set_joy("p1_l2", "p1", "button", "20")
+    path = tmp_path / "deck.toml"
+    save_deck(p, path)
+    loaded = load_deck(path)
+    assert loaded.control_for_joy("p1", "button", "20").id == "p1_l2"
+
+
+def test_joystick_emulator_input_includes_l2_r2():
+    imap = _joystick().emulator_input(p1_joypad_index=0, p2_joypad_index=1)
+    assert imap.player1["l2"] == ("btn", "10") and imap.player1["r2"] == ("btn", "11")
+    assert imap.player2["l2"] == ("btn", "10") and imap.player2["r2"] == ("btn", "11")
+
+
+def test_keyboard_profile_unaffected_by_joystick_fields():
+    # A plain keyboard deck's emulator_input() keeps returning EmulatorInputMap.
+    from arcadia.hw.emulator_input import EmulatorInputMap
+    assert isinstance(_xarcade().emulator_input(), EmulatorInputMap)
+    assert _xarcade().kind == "keyboard" and _xarcade().joy_pins == {}
+
+
+# -- F4 "Deck profile" picker (ConfigScreen) ------------------------------------------
+def test_config_screen_deck_profile_row_cycles_builtins(tmp_path):
+    from arcadia.common import saves as savesmod
+    from arcadia.common.categories import CategoryMap
+    from arcadia.ui.options_screen import ConfigScreen
+    paths = savesmod.RetroArchPaths(tmp_path / "s", tmp_path / "v", info_dirs=[])
+    mgr = savesmod.SaveManager(savesmod.SaveSettings(),
+                               savesmod.SaveStore(paths, lambda c: ""), tmp_path / "o.cfg")
+    state = {"name": "xarcade"}
+
+    def get():
+        return state["name"]
+
+    def set_(name):
+        state["name"] = name
+
+    scr = ConfigScreen(mgr, CategoryMap(), [], items_provider=lambda: [],
+                       deck_profile_get=get, deck_profile_set=set_)
+    scr.open()
+    kinds = [r[0] for r in scr.rows]
+    assert "deck_profile" in kinds
+    scr.idx = kinds.index("deck_profile")
+    assert scr._row_text(scr.rows[scr.idx]) == ("Deck profile", "xarcade")
+    scr.handle(Action.RIGHT)
+    assert state["name"] == "joystick"
+    assert "restart" in scr.status
+    scr.handle(Action.RIGHT)
+    assert state["name"] == "none"
+    scr.handle(Action.LEFT)
+    assert state["name"] == "joystick"
+
+
+def test_config_screen_without_deck_profile_hooks_has_no_row():
+    from arcadia.common.categories import CategoryMap
+    from arcadia.ui.options_screen import ConfigScreen
+    scr = ConfigScreen(None, CategoryMap(), [], items_provider=lambda: [])
+    scr.open()
+    assert "deck_profile" not in [r[0] for r in scr.rows]

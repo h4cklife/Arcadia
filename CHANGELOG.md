@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.4.0 — joystick decks, attract-mode game demos
+
+- **Native joystick / gamepad decks**: a `joystick` deck profile for arcade
+  encoder boards that Linux sees as joysticks rather than keyboards (e.g.
+  DragonRise / "DragonWise" boards). F4 → Deck profile switches between
+  `xarcade` / `joystick` / `none`; F3 assigns which physical board is P1 / P2
+  (pinned by USB port, so two identical boards stay apart), calibrates each
+  button and stick by pressing it, and writes RetroArch's native joypad binds.
+  The menu and the hold-to-exit combo work from the boards too. Calibration
+  now waits a moment after a press and prefers the stick's analog signal when a
+  board sends two at once, so a direction can't be saved as the wrong signal.
+- **Pinball flippers on a joystick deck**: P1's L2 and R2 work the left
+  flipper, P2's L2 and R2 the right one, through a small virtual keyboard
+  (`/dev/uinput`); `install.sh` adds the udev and tmpfiles.d rules it needs.
+  A button calibrated under two names (e.g. Button 7 and L2) now triggers
+  both.
+- **Attract-mode game demos**: during idle Arcadia can launch games so their
+  own built-in demo plays, then return to the boot screen; any button goes back
+  to the menu. Never costs a credit, writes a save or touches the Scoreboard.
+  F5 → Attract demo adds / removes a game, F4 → Attract demos turns it on/off
+  and sets the time per game (`config/attract_demos.toml`).
+- Scoreboard recipe for NES **Bomberman** (the title screen's TOP score and the
+  live in-round score).
+
 ## v0.3.0 — menu sounds, top scores in game details
 
 - **Menu sounds**: a sound for every menu action (move, tabs, select, back,

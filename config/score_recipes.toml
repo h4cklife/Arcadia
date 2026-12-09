@@ -178,6 +178,21 @@ console = "nes"
 crc = ["1BAA46BC", "6054195D"]
 score = { addr = 0x0115, len = 7, enc = "digits_le" }
 
+[game.bomberman_nes]
+title = "Bomberman"
+console = "nes"
+crc = ["434061C6", "0F3592D2"]
+# Live in-round score: HUD row "TIME 199  1200  LEFT 0" (checked against a
+# real save mid-round), 4 ASCII digit tiles in the screen's tile map. Garbage
+# at this screen position elsewhere (e.g. the title screen) fails the digit
+# check and reads as nothing, so it never misfires off-round.
+score = { mem = "nmt", addr = 0x0050, len = 4, enc = "digits_be", base = 0x30 }
+# The title screen also keeps a "TOP" record after a game ends (checked
+# against a real save: "TOP......2500"), same tile encoding.
+[game.bomberman_nes.table]
+entries = 1
+score = { mem = "nmt", addr = 0x0351, len = 4, enc = "digits_be", base = 0x30 }
+
 # -------------------------------------------------------------------- SNES ----
 [game.breakthru_snes]
 title = "BreakThru!"

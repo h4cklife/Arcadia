@@ -46,14 +46,30 @@ CARRIERS = ("l2", "r2")          # spare RetroPad buttons that carry keyboard so
 MOUSE_BUTTONS = {"mouse_left": "1", "mouse_right": "2", "mouse_middle": "3"}
 MARKER = "# Written by Arcadia (control layout); removed when the layout is turned off."
 
+# joy_flippers (joystick-kind decks): one shared virtual key per *target*,
+# injected via hw/key_bridge.py whenever any control bridged to it fires.
+# Reused across consoles (only one game's overlay is ever active at a time),
+# so NES's left/a and SNES's l/r safely share the same two keys.
+# Must be keys RetroArch acts on and that nothing else binds: RetroArch 1.22's
+# X input driver silently ignores F13/F14 (verified on the cabinet, even via
+# xdotool), while insert/home work and are unbound by default.
+BRIDGE_KEYS: dict[str, str] = {"left": "insert", "a": "home", "l": "insert", "r": "home"}
+
 DEFAULT_LAYOUTS = {
     "pinball": {
         "name": "Pinball flippers",
         "categories": ["Pinball"],
         "message": "Pinball controls: side click buttons = flippers",
         "console": {
-            "nes": {"flippers": {"mouse_left": "left", "mouse_right": "a"}},
-            "snes": {"flippers": {"mouse_left": "l", "mouse_right": "r"}},
+            # joy_flippers keys are deck control ids (not RetroPad slot names) —
+            # multiple controls, even from different players, can target the
+            # same action (P1's board = left flipper, P2's board = right).
+            "nes": {"flippers": {"mouse_left": "left", "mouse_right": "a"},
+                    "joy_flippers": {"p1_l2": "left", "p1_r2": "left",
+                                     "p2_l2": "a", "p2_r2": "a"}},
+            "snes": {"flippers": {"mouse_left": "l", "mouse_right": "r"},
+                     "joy_flippers": {"p1_l2": "l", "p1_r2": "l",
+                                      "p2_l2": "r", "p2_r2": "r"}},
         },
     },
     # PC Games: B7/B8 switch weapons (the engines use RetroPad L2/R2, which no deck
@@ -91,7 +107,7 @@ class Layout:
         a mixed console such as PC) win over the plain console entry."""
         spec = (self.consoles.get(f"{console}:{core}") if core else None) \
             or self.consoles.get(console)
-        return spec if spec and spec.get("flippers") else None
+        return spec if spec and (spec.get("flippers") or spec.get("joy_flippers")) else None
 
 
 def _layouts_from_raw(raw: dict) -> dict[str, Layout]:
@@ -104,9 +120,11 @@ def _layouts_from_raw(raw: dict) -> dict[str, Layout]:
             raw_binds = {**(c.get("flippers") or {}), **(c.get("binds") or {})}
             flips = {str(k): str(v).lower() for k, v in raw_binds.items()
                      if str(v).lower() in RETRO_IDS}
+            joy_flips = {str(k): str(v).lower() for k, v in (c.get("joy_flippers") or {}).items()
+                        if str(v).lower() in RETRO_IDS}
             moves = {str(k): str(v) for k, v in (c.get("move") or {}).items()}
-            if flips:
-                consoles[console] = {"flippers": flips, "move": moves}
+            if flips or joy_flips:
+                consoles[console] = {"flippers": flips, "joy_flippers": joy_flips, "move": moves}
         out[key] = Layout(key, str(spec.get("name", key)),
                           [str(c) for c in spec.get("categories", [])],
                           str(spec.get("message", "")), consoles,
@@ -171,6 +189,7 @@ class LayoutPlan:
     overlay: list[str]            # lines for the per-launch session overlay
     remap: dict[str, int]         # carrier -> retro id (empty = direct binding)
     message: str
+    bridge: dict[str, str] = field(default_factory=dict)  # control id -> bridged key name
 
 
 def _ra(key: str) -> str:
@@ -184,6 +203,26 @@ def build_plan(layout: Layout, console: str, deck, use_remap: bool = True,
     spec = layout.for_console(console, core)
     if spec is None or deck is None:
         return None
+    if getattr(deck, "kind", "keyboard") == "joystick":
+        # Two independent physical joysticks (P1's board, P2's board) can't be
+        # combined into one player's native joypad bind — RetroArch assigns
+        # exactly one physical pad per player slot. Instead, every control
+        # bridged to a given target injects the SAME virtual key (see
+        # hw/key_bridge.py), added as an extra keyboard bind alongside the
+        # stick's own native binding — RetroArch ORs keyboard + joypad binds
+        # for one RetroPad button, so nothing existing is replaced.
+        lines, bridge, seen = [], {}, set()
+        for cid, target in spec.get("joy_flippers", {}).items():
+            key = BRIDGE_KEYS.get(target)
+            if key is None:
+                continue
+            if target not in seen:
+                lines.append(f'input_player1_{target} = "{key}"')
+                seen.add(target)
+            bridge[cid] = key
+        if not lines:
+            return None
+        return LayoutPlan(layout, lines, {}, layout.message, bridge=bridge)
     if layout.direct:
         use_remap = False
     lines: list[str] = []
@@ -322,18 +361,25 @@ class LayoutManager:
         return len(owned)
 
     # -- the per-launch hook ---------------------------------------------------------
-    def prepare(self, item, category: str, deck) -> tuple[list[str], str | None]:
-        """Called before each ROM launch: returns (session-overlay lines, OSD message)
-        and keeps this game's remap file in sync (written or removed)."""
+    def prepare(self, item, category: str, deck) -> tuple[list[str], str | None, dict[str, str]]:
+        """Called before each ROM launch: returns (session-overlay lines, OSD
+        message, control-id -> bridged-key map for a joystick deck) and keeps
+        this game's remap file in sync (written or removed)."""
         layout, why = self.layout_for(item, category)
         if layout is None:
             self.remove_remap(item)          # e.g. switched back to Standard
-            return [], None
+            return [], None, {}
         path = self.remap_path(item)
         core = self.core_of(item)
-        needs_remap = not layout.direct and any(
-            src not in MOUSE_BUTTONS
-            for src in (layout.for_console(item.console, core) or {}).get("flippers", {}))
+        spec = layout.for_console(item.console, core) or {}
+        is_joystick = deck is not None and getattr(deck, "kind", "keyboard") == "joystick"
+        if is_joystick:
+            # The key-bridge mechanism (see hw/key_bridge.py) never needs a
+            # RetroArch remap file — it just adds extra keyboard binds.
+            needs_remap = False
+        else:
+            needs_remap = not layout.direct and any(
+                src not in MOUSE_BUTTONS for src in spec.get("flippers", {}))
         use_remap = needs_remap and path is not None and self._may_write(path)
         if needs_remap and path is not None and not use_remap:
             log.warning("own remap file exists for %s (%s) — leaving it alone and "
@@ -341,11 +387,11 @@ class LayoutManager:
         plan = build_plan(layout, item.console, deck, use_remap=use_remap, core=core)
         if plan is None:
             self.remove_remap(item)
-            return [], None
+            return [], None, {}
         if use_remap and plan.remap:
             self._write_remap(path, plan.remap)
         else:
-            self.remove_remap(item)          # mouse-only layouts need no remap file
+            self.remove_remap(item)          # mouse-only / bridged layouts need no remap file
         log.info("control layout for %s: %s (%s; %s)", item.title, layout.name, why,
                  "remap" if (use_remap and plan.remap) else "direct binding")
-        return plan.overlay, plan.message
+        return plan.overlay, plan.message, plan.bridge

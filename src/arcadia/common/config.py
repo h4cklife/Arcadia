@@ -57,6 +57,8 @@ class Config:
     scoreboard_details: int = 3        # top N in the game-details panel (3 | 5 | 0 = off)
     attract_boot_seconds: int = 60     # ... this long for the animation
     attract_scores_seconds: int = 45   # ... and this long for the scoreboard
+    attract_demos: bool = True         # play configured games' own demos when idle
+    attract_demos_path: Path = field(default_factory=Path)  # config/attract_demos.toml
     sounds: bool = True                # menu sounds on/off
     sound_volume: int = 60             # 0-100
     sound_pack: str = "classic"        # common/sounds.py BUILTIN key or a Sounds/ folder
@@ -183,6 +185,8 @@ def load(path: str | Path | None = None, root: Path | None = None) -> Config:
             setattr(cfg, key, max(5, int(ui.get(key, default))))
         except (TypeError, ValueError):
             setattr(cfg, key, default)
+    cfg.attract_demos = bool(ui.get("attract_demos", True))
+    cfg.attract_demos_path = cfg.resolve("config/attract_demos.toml")
     cfg.sounds = bool(ui.get("sounds", True))
     try:
         cfg.sound_volume = max(0, min(100, int(ui.get("sound_volume", 60))))

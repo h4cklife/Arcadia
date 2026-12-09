@@ -1,0 +1,21 @@
+# Arcadia attract-mode demos: games listed here are launched during idle so
+# their own built-in demo sequence plays, then Arcadia quits them and moves
+# to the next. Reference games by content id: "rom:<console>:<rom filename
+# without extension>" (see Roms/<console>/). A single keypress returns to the
+# menu; this never costs a credit, writes a save, or affects the Scoreboard.
+seconds = 60
+
+[[game]]
+id = "rom:nes:Super Mario Bros"
+
+[[game]]
+id = "rom:nes:Tetris"
+
+[[game]]
+id = "rom:nes:Pacman"
+
+[[game]]
+id = "rom:nes:1943"
+
+[[game]]
+id = "rom:nes:Contra"

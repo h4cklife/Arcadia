@@ -245,3 +245,59 @@ def test_deck_screen_exit_row(tmp_path):
     scr.handle_keydown("return")
     assert deck.exit_enabled is False and not scr.capturing
     assert load_deck(tmp_path / "deck.toml").exit_enabled is False
+
+
+# -- F3 deck screen: joystick-kind profile -------------------------------------------
+def test_deck_screen_joystick_device_assignment_and_calibration(tmp_path):
+    from arcadia.hw.emulator_input import EmulatorInputMap
+    from arcadia.ui.deck_screen import DeckScreen
+    deck = builtin_profiles()["joystick"]
+    clock = [0.0]
+    scr = DeckScreen(deck, tmp_path / "deck.toml", EmulatorInputMap(),
+                     tmp_path / "src.toml", tmp_path / "ov.cfg",
+                     clock=lambda: clock[0])
+    assert scr.rows[2] == ("device", "p1") and scr.rows[3] == ("device", "p2")
+
+    scr.idx = scr.rows.index(("device", "p1"))
+    scr.handle_keydown("return")
+    assert scr.assigning == "p1"
+    scr.handle_device_identify("usb-0000:00:14.0-1/input0", "DragonRise Generic USB Joystick")
+    assert scr.assigning is None
+    assert deck.joy_pins["p1"] == "usb-0000:00:14.0-1/input0"
+    assert load_deck(tmp_path / "deck.toml").joy_pins["p1"] == "usb-0000:00:14.0-1/input0"
+
+    # A stray keyboard press while assigning must not be mistaken for a press.
+    scr.idx = scr.rows.index(("device", "p2"))
+    scr.handle_keydown("return")
+    scr.handle_keydown("a")
+    assert scr.assigning == "p2"          # unaffected by the keyboard key
+    scr.handle_keydown("escape")
+    assert scr.assigning is None and "cancelled" in scr.status
+
+    # Per-control calibration: select P1 Button 1, press Enter, then a raw
+    # joystick signal (not a keyboard key) completes it.
+    ctrl = deck.control("p1_b1")
+    scr.idx = scr.rows.index(("control", ctrl))
+    scr.handle_keydown("return")
+    assert scr.capturing is True
+    scr.handle_keydown("x")               # ignored: this profile is joystick-kind
+    assert scr.capturing is True
+    scr.handle_joy_identify("p1", "button", "11")
+    clock[0] = 10.0            # past the debounce window (see DeckScreen.tick)
+    scr.tick()
+    assert scr.capturing is False
+    assert deck.control_for_joy("p1", "button", "11") is ctrl
+
+
+def test_deck_screen_joystick_apply_writes_joypad_overlay(tmp_path):
+    from arcadia.hw.emulator_input import EmulatorInputMap
+    from arcadia.ui.deck_screen import DeckScreen
+    deck = builtin_profiles()["joystick"]
+    overlay = tmp_path / "ov.cfg"
+    scr = DeckScreen(deck, tmp_path / "deck.toml", EmulatorInputMap(),
+                     tmp_path / "src.toml", overlay)
+    scr.idx = scr.rows.index(("apply", None))
+    scr.handle_keydown("return")
+    text = overlay.read_text()
+    assert 'input_player1_up_btn = "h0up"' in text
+    assert "applied" in scr.status

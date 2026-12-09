@@ -45,6 +45,7 @@ def test_builtin_and_shipped_layouts_match_and_use_mouse_clicks():
     assert shipped["pinball"].consoles == builtin["pinball"].consoles
     nes = builtin["pinball"].consoles["nes"]
     assert nes["flippers"] == {"mouse_left": "left", "mouse_right": "a"}   # pad + A
+    assert nes["joy_flippers"] == {"p1_l2": "left", "p1_r2": "left", "p2_l2": "a", "p2_r2": "a"}
     assert not nes["move"]                       # coin/Select buttons are never moved
 
 
@@ -91,6 +92,34 @@ def test_pinball_plan_adds_mouse_bindings_and_touches_nothing_else():
     assert L.build_plan(lay, "n64", DECK) is None
 
 
+JOY_DECK = builtin_profiles()["joystick"]
+
+
+def test_joy_flippers_plan_bridges_each_board_to_its_own_flipper():
+    lay = L.load_layouts("/none")[1]["pinball"]
+    nes = L.build_plan(lay, "nes", JOY_DECK)
+    assert nes.overlay == ['input_player1_left = "insert"', 'input_player1_a = "home"']
+    assert nes.remap == {}
+    assert nes.bridge == {"p1_l2": "insert", "p1_r2": "insert", "p2_l2": "home", "p2_r2": "home"}
+    snes = L.build_plan(lay, "snes", JOY_DECK)
+    assert snes.overlay == ['input_player1_l = "insert"', 'input_player1_r = "home"']
+    assert snes.bridge == {"p1_l2": "insert", "p1_r2": "insert", "p2_l2": "home", "p2_r2": "home"}
+    assert L.build_plan(lay, "n64", JOY_DECK) is None
+
+
+def test_joy_flippers_prepare_writes_overlay_and_bridge_no_remap(tmp_path):
+    m = _mgr(tmp_path)
+    lines, msg, bridge = m.prepare(_item(), "Pinball", JOY_DECK)
+    assert lines == ['input_player1_left = "insert"', 'input_player1_a = "home"']
+    assert bridge == {"p1_l2": "insert", "p1_r2": "insert", "p2_l2": "home", "p2_r2": "home"}
+    rmp = tmp_path / "remaps" / "Nestopia" / "Pinball.rmp"
+    assert not rmp.exists()
+
+
+def test_joy_flippers_non_pinball_game_gets_nothing(tmp_path):
+    assert _mgr(tmp_path).prepare(_item(stem="Tetris"), "Puzzle", JOY_DECK) == ([], None, {})
+
+
 def test_key_source_plan_uses_carriers_or_direct_binding():
     plan = L.build_plan(KEY_LAYOUT, "nes", DECK)
     assert plan.overlay == ['input_player1_l2 = "num3"', 'input_player1_r2 = "num4"']
@@ -106,9 +135,10 @@ def test_pinball_creates_no_remap_files_and_cleans_old_ones(tmp_path):
     rmp = tmp_path / "remaps" / "Nestopia" / "Pinball.rmp"
     assert rmp.is_file()
     m.layouts = L.load_layouts("/none")[1]                    # switch to mouse layout
-    lines, msg = m.prepare(_item(), "Pinball", DECK)
+    lines, msg, bridge = m.prepare(_item(), "Pinball", DECK)
     assert lines == ['input_player1_left_mbtn = "1"', 'input_player1_a_mbtn = "2"']
     assert not rmp.exists() and "click" in msg                # old remap removed
+    assert bridge == {}
 
 
 def test_key_layout_writes_owned_remap_and_cleans_up(tmp_path):
@@ -118,7 +148,7 @@ def test_key_layout_writes_owned_remap_and_cleans_up(tmp_path):
     assert 'input_player1_btn_l2 = "6"' in rmp.read_text()
     assert str(rmp) in json.loads((tmp_path / "manifest.json").read_text())
     m.choices.set("rom:nes:Pinball", "standard")
-    assert m.prepare(_item(), "Pinball", DECK) == ([], None)
+    assert m.prepare(_item(), "Pinball", DECK) == ([], None, {})
     assert not rmp.exists()
 
 
@@ -127,7 +157,7 @@ def test_users_own_remap_is_never_touched(tmp_path):
     rmp = tmp_path / "remaps" / "Nestopia" / "Pinball.rmp"
     rmp.parent.mkdir(parents=True)
     rmp.write_text("mine\n")
-    lines, _ = m.prepare(_item(), "Pinball", DECK)
+    lines, _, _ = m.prepare(_item(), "Pinball", DECK)
     assert rmp.read_text() == "mine\n" and lines[0] == 'input_player1_left = "num3"'
     m.choices.set("rom:nes:Pinball", "standard")
     m.prepare(_item(), "Pinball", DECK)
@@ -146,7 +176,7 @@ def test_remove_all_remaps(tmp_path):
 
 
 def test_non_pinball_game_gets_nothing(tmp_path):
-    assert _mgr(tmp_path).prepare(_item(stem="Tetris"), "Puzzle", DECK) == ([], None)
+    assert _mgr(tmp_path).prepare(_item(stem="Tetris"), "Puzzle", DECK) == ([], None, {})
 
 
 # -- settings-leak guard --------------------------------------------------------------
@@ -207,13 +237,13 @@ def test_pc_layout_shipped_matches_builtin():
 
 
 def test_pc_doom_gets_weapon_buttons_only(tmp_path):
-    lines, msg = _pc_mgr(tmp_path).prepare(_pc_item("doom1", ".wad"), "Shooter", DECK)
+    lines, msg, _ = _pc_mgr(tmp_path).prepare(_pc_item("doom1", ".wad"), "Shooter", DECK)
     assert lines == ['input_player1_l2 = "c"', 'input_player1_r2 = "num5"']
     assert "B4 = fire" in msg
 
 
 def test_pc_wolfenstein_fires_on_b4_and_switches_weapons(tmp_path):
-    lines, _ = _pc_mgr(tmp_path).prepare(_pc_item("Wolf", ".wl1"), "Shooter", DECK)
+    lines, _, _ = _pc_mgr(tmp_path).prepare(_pc_item("Wolf", ".wl1"), "Shooter", DECK)
     assert lines == ['input_player1_a = "shift"',     # B4 -> fire (ECWolf A)
                      'input_player1_x = "alt"',       # B2 -> run  (ECWolf X)
                      'input_player1_l2 = "c"',        # B7 -> previous weapon
@@ -222,7 +252,7 @@ def test_pc_wolfenstein_fires_on_b4_and_switches_weapons(tmp_path):
 
 
 def test_pc_quake_fires_on_b4(tmp_path):
-    lines, msg = _pc_mgr(tmp_path).prepare(_pc_item("Quake", ".pak"), "Shooter", DECK)
+    lines, msg, _ = _pc_mgr(tmp_path).prepare(_pc_item("Quake", ".pak"), "Shooter", DECK)
     assert lines == ['input_player1_y = "shift"',     # B4 -> fire (TyrQuake Y)
                      'input_player1_x = "space"',     # B3 -> B4's old button
                      'input_player1_a = "num5"']      # B8 -> next weapon (TyrQuake A)
@@ -231,14 +261,14 @@ def test_pc_quake_fires_on_b4(tmp_path):
 
 def test_pc_layout_leaves_dos_and_other_consoles_alone(tmp_path):
     m = _pc_mgr(tmp_path)
-    assert m.prepare(_pc_item("keen", ".zip"), "Platformer", DECK) == ([], None)
-    assert m.prepare(_item(stem="Tetris"), "Puzzle", DECK) == ([], None)
+    assert m.prepare(_pc_item("keen", ".zip"), "Platformer", DECK) == ([], None, {})
+    assert m.prepare(_item(stem="Tetris"), "Puzzle", DECK) == ([], None, {})
     assert m.layout_for(_item(), "Pinball")[0].key == "pinball"   # category still wins
 
 
 def test_pc_layout_can_be_switched_off_per_game(tmp_path):
     m = _pc_mgr(tmp_path, choices={"rom:pc:doom1": "standard"})
-    assert m.prepare(_pc_item("doom1", ".wad"), "Shooter", DECK) == ([], None)
+    assert m.prepare(_pc_item("doom1", ".wad"), "Shooter", DECK) == ([], None, {})
     lay, why = m.layout_for(_pc_item("Wolf", ".wl1"), "Shooter")
     assert lay.key == "pc" and "pc console" in why
 

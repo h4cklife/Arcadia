@@ -1,13 +1,16 @@
 from arcadia.common.emulators import ConsoleSpec, EmuDefaults, EmulatorConfig
 from arcadia.hw.emulator_input import (
     EmulatorInputMap,
+    JoypadInputMap,
     RETROARCH_DEFAULTS,
     hotkeys_to_disable,
     load_emulator_input,
     parse_retroarch_cfg,
     pygame_to_retroarch,
     to_retroarch_cfg,
+    to_retroarch_joypad_cfg,
     to_toml,
+    write_joypad_overlay,
     write_overlay,
 )
 
@@ -149,6 +152,32 @@ def test_build_command_adds_appendconfig_when_overlay_exists(tmp_path):
     cmd = emu.build_command("nes", "/roms/x.nes")
     assert "--appendconfig" in cmd
     assert str(overlay) in cmd
+
+
+def test_to_retroarch_joypad_cfg_renders_btn_hat_axis_and_index():
+    jmap = JoypadInputMap(
+        player1={"up": ("btn", "h0up"), "a": ("btn", "1"), "l": ("axis", "+0")},
+        player2={"down": ("btn", "h0down")},
+        p1_joypad_index=0, p2_joypad_index=1,
+    )
+    text = to_retroarch_joypad_cfg(jmap)
+    assert 'input_player1_joypad_index = "0"' in text
+    assert 'input_player2_joypad_index = "1"' in text
+    assert 'input_player1_up_btn = "h0up"' in text
+    assert 'input_player1_a_btn = "1"' in text
+    assert 'input_player1_l_axis = "+0"' in text
+    assert 'input_player2_down_btn = "h0down"' in text
+
+
+def test_to_retroarch_joypad_cfg_omits_index_when_unset():
+    text = to_retroarch_joypad_cfg(JoypadInputMap(player1={"a": ("btn", "0")}))
+    assert "joypad_index" not in text
+
+
+def test_write_joypad_overlay(tmp_path):
+    path = tmp_path / "retroarch-joy.cfg"
+    write_joypad_overlay(JoypadInputMap(player1={"a": ("btn", "0")}), path)
+    assert 'input_player1_a_btn = "0"' in path.read_text()
 
 
 def test_build_command_skips_appendconfig_when_missing(tmp_path):

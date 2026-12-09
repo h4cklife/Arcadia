@@ -16,6 +16,7 @@ import threading
 from ..common import config as cfgmod
 from ..common import emulators as emumod
 from ..common import saves as savemod
+from ..common.attract_demos import load_demo_games, set_default_seconds
 from ..common.categories import group_by_category, load_categories
 from ..common.favorites import load_favorites
 from ..common import layouts as layoutmod
@@ -24,8 +25,11 @@ from ..common.logging import setup
 from ..common.models import ContentKind
 from ..creditd.client import CreditClient, CreditDaemonError
 from ..hw.controls import Action, KeyboardControls
-from ..hw.deck import load_deck
+from ..hw.deck import builtin_profiles, load_deck, save_deck
 from ..hw import exit_combo as exitmod
+from ..hw import joystick_device as joydev
+from ..hw.joystick_input import JoystickDeckWatcher
+from ..hw.key_bridge import KeyBridge
 from ..hw.emulator_input import (
     default_retroarch_cfg_path, hotkeys_to_disable, load_emulator_input,
     pygame_to_retroarch,
@@ -187,6 +191,25 @@ def _try_launch(item, cfg, client: CreditClient, launchers, set_toast, pygame,
     set_toast(result.detail)
 
 
+class _JoyComboAdapter:
+    """Makes the single long-lived :class:`JoystickDeckWatcher` look like a
+    per-launch exit-combo watcher to ``RomLauncher``/``run_game`` (which call
+    ``.start()``/``.stop()`` once per game) — the watcher's device reader
+    already runs continuously, only its combo callbacks are per-launch.
+    """
+
+    def __init__(self, watcher: JoystickDeckWatcher, on_arm, on_cancel, on_fire):
+        self._watcher = watcher
+        self._on_arm, self._on_cancel, self._on_fire = on_arm, on_cancel, on_fire
+
+    def start(self) -> bool:
+        self._watcher.set_combo_callbacks(self._on_arm, self._on_cancel, self._on_fire)
+        return True
+
+    def stop(self) -> None:
+        self._watcher.clear_combo_callbacks()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="arcadia-ui")
     parser.add_argument("--config")
@@ -248,6 +271,9 @@ def main(argv: list[str] | None = None) -> int:
     # Library views: Favorites + Categories point at the scanned items by id.
     favorites = load_favorites(config_dir / "favorites.toml")
     categories = load_categories(config_dir / "categories.toml")
+    # Attract-mode game demos: games launched during idle to play their own
+    # built-in demo (see ui/app.py's play_attract_demos / RomLauncher.play_demo).
+    demo_cfg = load_demo_games(cfg.attract_demos_path)
     scanned = scan_all(cfg, emu)
     _sections = build_library_sections(scanned, favorites, categories)
     if cfg.scoreboard in ("tab", "both"):
@@ -393,6 +419,37 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:
             log.warning("could not save %s: %s", key, exc)
 
+    # Attract demos' default dwell time lives in config/attract_demos.toml
+    # (not arcadia.toml's [ui] block), so it gets its own small get/set pair.
+    def demo_seconds_get() -> int:
+        return demo_cfg.default_seconds
+
+    def demo_seconds_set(seconds: int) -> None:
+        demo_cfg.default_seconds = seconds
+        try:
+            set_default_seconds(cfg.attract_demos_path, seconds)
+        except OSError as exc:
+            log.warning("could not save attract demo seconds: %s", exc)
+
+    # Which deck profile is active (xarcade / joystick / none) is wired up
+    # once at startup (deck, deck_screen, the joystick watcher and exit_watch
+    # all point at that one loaded `deck` object), so switching it here can't
+    # take effect live — it only persists the new profile's builtin defaults
+    # (calibrated the next time Arcadia starts), same as a hand edit of
+    # config/deck.toml's `profile = ` line. `deck_profile_box` tracks what was
+    # actually picked/saved this session, independent of the original `deck`
+    # object — otherwise the F4 row would keep reading `deck.name` and look
+    # stuck on the profile Arcadia booted with, no matter what you pick.
+    deck_profile_box = {"name": deck.name}
+
+    def deck_profile_get() -> str:
+        return deck_profile_box["name"]
+
+    def deck_profile_set(name: str) -> None:
+        deck_profile_box["name"] = name
+        save_deck(builtin_profiles()[name], cfg.deck_path)
+        set_toast(f"deck profile: {name} (saved) — restart Arcadia to apply")
+
     refresh_scores()                        # reads saves while the boot screen plays
 
     # Live balance via subscription.
@@ -468,14 +525,47 @@ def main(argv: list[str] | None = None) -> int:
 
     fonts = {"small": small, "font": font, "big": big}
 
+    # A "joystick"-kind deck (a true HID joystick/gamepad, e.g. a DragonRise-style
+    # encoder board) can't just type into whichever window has focus like the
+    # X-Arcade's keyboard HID does, so it needs its own long-lived reader —
+    # started once here (not per game launch, unlike the keyboard combo
+    # watcher below) since menu navigation needs it whenever this window has
+    # focus. Two boards of the same model are indistinguishable except by
+    # physical USB port, so P1/P2 are resolved from the pinned `joy_pins`.
+    joy_watcher: JoystickDeckWatcher | None = None
+    key_bridge: KeyBridge | None = None
+    if deck.kind == "joystick":
+        p1_dev = joydev.resolve_device(deck.joy_pins.get("p1", ""))
+        p2_dev = joydev.resolve_device(deck.joy_pins.get("p2", ""))
+        # Lets a control on ANY pinned board inject a real keystroke (see
+        # hw/key_bridge.py) — the only way for two independent joysticks to
+        # OR into one player's RetroArch action (e.g. pinball flippers).
+        key_bridge = KeyBridge(sorted(set(layoutmod.BRIDGE_KEYS.values())))
+        (log.info if key_bridge.available else log.warning)(
+            "joystick key bridge: %s", "ready" if key_bridge.available else
+            "OFF — no 'evdev' package or /dev/uinput access (see install.sh)")
+        joy_watcher = JoystickDeckWatcher(
+            deck, {"p1": p1_dev, "p2": p2_dev}, pygame,
+            on_identify=lambda player, source, code:
+                deck_screen.handle_joy_identify(player, source, code),
+            key_bridge=key_bridge)
+        ok = joy_watcher.start()
+        (log.info if ok else log.warning)(
+            "joystick deck %r: %s", deck.name,
+            "ready" if ok else "OFF — no pinned/connected device or no 'evdev' package")
+
     def exit_watch(on_arm, on_cancel, on_fire):
         """Deck exit-combo watcher for one game, or None (off / no keys)."""
+        if joy_watcher is not None:
+            if not deck.exit_enabled or not deck.exit_keys():
+                return None
+            return _JoyComboAdapter(joy_watcher, on_arm, on_cancel, on_fire)
         if not deck.exit_enabled or not deck.exit_keys():
             return None
         return exitmod.DeckExitWatcher(deck.exit_keys(), deck.exit_hold,
                                        on_arm, on_cancel, on_fire)
 
-    if deck.exit_enabled and deck.exit_keys():
+    if deck.exit_enabled and deck.exit_keys() and joy_watcher is None:
         ok, why = exitmod.availability()
         (log.info if ok else log.warning)(
             "deck exit combo (hold %s for %.1fs): %s", deck.exit_label(),
@@ -520,17 +610,30 @@ def main(argv: list[str] | None = None) -> int:
 
     rom_launcher = RomLauncher(emu, saves=save_mgr, exit_watch=exit_watch,
                                session_overlay=config_dir / "retroarch-session.cfg",
-                               layout_hook=layout_hook)
+                               layout_hook=layout_hook,
+                               demo_overlay=config_dir / "retroarch-demo.cfg",
+                               demo_scratch_dir=config_dir / ".arcadia-demo-scratch",
+                               bridge_set=(joy_watcher.set_bridge if joy_watcher else None),
+                               bridge_clear=(joy_watcher.clear_bridge if joy_watcher else None))
     launchers = [WebLauncher(cfg.browser_cmd), rom_launcher,
                  GameLauncher(run_game)]
 
     chooser = SaveChooser()
     initials = InitialsEntry()
+
+    def on_demo_change() -> None:
+        # Keeps F4's "ATTRACT DEMOS" rows in sync with F5 add/remove, with no
+        # restart needed (unlike a hand-edit of the file itself).
+        config_screen.demo_games_count = len(demo_cfg.games)
+
     game_options = GameOptionsScreen(save_mgr, favorites, categories,
                                      on_library_change=refresh_library,
                                      images=images, layouts=layout_mgr,
                                      scoreboard=scoreboard,
-                                     on_scores_change=refresh_scores)
+                                     on_scores_change=refresh_scores,
+                                     demo_cfg=demo_cfg,
+                                     demo_path=cfg.attract_demos_path,
+                                     on_demo_change=on_demo_change)
     consoles = [(g.key, g.name) for g in model.console_groups()]
 
     def set_boot_style(choice: str) -> None:
@@ -615,7 +718,12 @@ def main(argv: list[str] | None = None) -> int:
                                  sb_get=sb_get, sb_set=sb_set,
                                  snd_get=lambda key: getattr(cfg, key), snd_set=snd_set,
                                  snd_library=lambda: sfx.library,
-                                 snd_preview=sfx.preview)
+                                 snd_preview=sfx.preview,
+                                 deck_profile_get=deck_profile_get,
+                                 deck_profile_set=deck_profile_set,
+                                 demo_games_count=len(demo_cfg.games),
+                                 demo_seconds_get=demo_seconds_get,
+                                 demo_seconds_set=demo_seconds_set)
 
     def run_boot(choice: str, loop: bool = False, stop_after: float | None = None,
                  outcome: dict | None = None) -> bool:
@@ -647,12 +755,47 @@ def main(argv: list[str] | None = None) -> int:
             themesmod.write_last_theme(t.key)
         return ok
 
+    def _demo_any_key(on_fire):
+        return exitmod.AnyKeyWatcher(on_fire)
+
+    def play_attract_demos() -> str:
+        """Rotate once through the configured attract-mode game demos: launch
+        each so its own built-in demo plays, then auto-quit it (see
+        RomLauncher.play_demo — no saves, scoreboard or credits are touched).
+
+        Returns "key" (a button was pressed — back to the menu), "quit"
+        (window closed) or "timeout" (the whole rotation finished)."""
+        by_id = {it.id: it for it in scanned.get("Roms", [])}
+        for game in demo_cfg.games:
+            item = by_id.get(game.id)
+            if item is None:
+                log.warning("attract demo: unknown game id %r (check "
+                           "config/attract_demos.toml)", game.id)
+                continue
+            temp_mon.pause()
+            try:
+                why = rom_launcher.play_demo(item, demo_cfg.seconds_for(game),
+                                             any_key_factory=_demo_any_key)
+            finally:
+                temp_mon.resume()
+            try:
+                winmod.raise_to_front(pygame, getattr(cfg, "display_index", 0), win_mode)
+                pygame.event.clear()
+            except Exception:  # noqa: BLE001 - best-effort on headless/dev
+                pass
+            if why == "key":
+                return "key"
+            # "timeout" or "error" (skip this one): on to the next in rotation
+        return "timeout"
+
     def run_attract(choice: str) -> bool:
         """The looping boot screen; with scoreboard_attract on (and scores to show)
-        it alternates with a full-screen scoreboard until a button is pressed.
+        it alternates with a full-screen scoreboard, and with attract demos
+        configured it also rotates through them, until a button is pressed.
         False if the window was closed."""
         while True:
-            if not cfg.scoreboard_attract:
+            demos_on = cfg.attract_demos and bool(demo_cfg.games)
+            if not cfg.scoreboard_attract and not demos_on:
                 return run_boot(choice, loop=True)
             out: dict = {}
             if not run_boot(choice, loop=True, stop_after=cfg.attract_boot_seconds,
@@ -660,16 +803,22 @@ def main(argv: list[str] | None = None) -> int:
                 return False
             if out.get("why") != "timeout":
                 return True                 # a button was pressed (or boot is off)
-            if not sb_state["games"]:
-                continue                    # no scores (yet): keep the animation going
-            w, _h = screen.get_size()
-            roll = score_roll(w - 2 * theme.MARGIN)
-            why = sb_view.play_scoreboard(pygame, screen, roll, cfg.attract_scores_seconds,
-                                          sb_view.SPEEDS.get(cfg.scoreboard_speed, 40.0))
-            if why == "quit":
-                return False
-            if why == "key":
-                return True
+            if cfg.scoreboard_attract and sb_state["games"]:
+                w, _h = screen.get_size()
+                roll = score_roll(w - 2 * theme.MARGIN)
+                why = sb_view.play_scoreboard(pygame, screen, roll, cfg.attract_scores_seconds,
+                                              sb_view.SPEEDS.get(cfg.scoreboard_speed, 40.0))
+                if why == "quit":
+                    return False
+                if why == "key":
+                    return True
+            if demos_on:
+                why = play_attract_demos()
+                if why == "quit":
+                    return False
+                if why == "key":
+                    return True
+            # otherwise: no scores and/or no demos ready — back to the boot screen
 
     _boot_ok = run_attract(cfg.boot_style) if cfg.boot_loop \
         else run_boot(cfg.boot_style, loop=False)
@@ -751,6 +900,8 @@ def main(argv: list[str] | None = None) -> int:
     # Hold-to-scroll: holding Up/Down keeps moving through menus and options.
     repeater = KeyRepeater()
     focus_lost = {getattr(pygame, "WINDOWFOCUSLOST", -1)}
+    identify_watch = {"obj": None, "slot": None}   # F3's device-assignment scan
+    last_joy_pins = dict(deck.joy_pins)            # detects a live P1/P2 (re)assignment
 
     nav_sounds = {Action.UP: "up", Action.DOWN: "down", Action.LEFT: "left",
                   Action.RIGHT: "right", Action.SELECT: "select", Action.BACK: "back"}
@@ -940,6 +1091,41 @@ def main(argv: list[str] | None = None) -> int:
                     if selected is not None:
                         request_launch(selected)
 
+        # F3 calibration capture: a single physical push can trip more than
+        # one raw joystick signal (see DeckScreen.handle_joy_identify) — let
+        # its short debounce window elapse every frame before it locks one in.
+        deck_screen.tick()
+
+        # F3's "assign this physical board to P1/P2" step: deck_screen.assigning
+        # names the slot being assigned (or None); start/stop a one-shot scan of
+        # every connected joystick device to match. Checked every frame (not just
+        # on a keydown) since a successful assignment clears it from a background
+        # thread callback.
+        if deck_screen.assigning != identify_watch["slot"]:
+            if identify_watch["obj"] is not None:
+                identify_watch["obj"].stop()
+                identify_watch["obj"] = None
+            identify_watch["slot"] = deck_screen.assigning
+            if deck_screen.assigning is not None:
+                w = joydev.DeviceIdentifyWatcher(on_fire=deck_screen.handle_device_identify)
+                if w.start():
+                    identify_watch["obj"] = w
+                else:
+                    deck_screen.assigning = None
+                    deck_screen.status = "no joystick device found to identify"
+
+        # F3 assigning a device updates deck.joy_pins live, but joy_watcher was
+        # only ever pointed at whatever was pinned/connected at startup (empty,
+        # before any assignment) — without this it would never notice a new
+        # P1/P2 device, so per-control calibration (and menu nav) would silently
+        # never see a press no matter how long you wait.
+        if joy_watcher is not None and deck.joy_pins != last_joy_pins:
+            last_joy_pins = dict(deck.joy_pins)
+            new_devices = {slot: joydev.resolve_device(phys)
+                          for slot, phys in deck.joy_pins.items()}
+            ok = joy_watcher.update_devices(new_devices)
+            log.info("joystick deck devices updated: %s", "ready" if ok else "still OFF")
+
         # Apply any downloaded artwork to the live menu, even while closed.
         artwork_screen.apply_events()
 
@@ -989,6 +1175,12 @@ def main(argv: list[str] | None = None) -> int:
         clock.tick(60)
 
     stop_evt.set()
+    if identify_watch["obj"] is not None:
+        identify_watch["obj"].stop()
+    if joy_watcher is not None:
+        joy_watcher.stop()
+    if key_bridge is not None:
+        key_bridge.close()
     temp_mon.stop()
     if _acceptor is not None:
         _acceptor.stop()

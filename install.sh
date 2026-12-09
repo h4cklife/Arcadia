@@ -183,6 +183,30 @@ if ! id -nG "$USER" 2>/dev/null | grep -qw input; then
     warn "log out and back in (or reboot) for 'input' to take effect"
 fi
 
+# ---- joystick-deck key bridge (/dev/uinput) --------------------------------
+# On a joystick-kind deck, letting a control on ANY pinned board inject a real
+# keystroke (e.g. so two independent boards can share one pinball flipper)
+# needs a virtual keyboard via uinput. /dev/uinput is root-only by default;
+# grant the 'input' group (already set up above) read/write access to it.
+UINPUT_RULE=/etc/udev/rules.d/99-arcadia-uinput.rules
+if [ ! -f "$UINPUT_RULE" ]; then
+  say "Adding a udev rule for /dev/uinput access (joystick-deck key bridge)"
+  echo 'KERNEL=="uinput", GROUP="input", MODE="0660"' | $SUDO tee "$UINPUT_RULE" >/dev/null && \
+    $SUDO udevadm control --reload-rules && $SUDO udevadm trigger && \
+    warn "log out and back in (or reboot) for /dev/uinput access to take effect"
+fi
+# The udev rule above only re-applies when /dev/uinput's node is freshly
+# created (module load / boot); on at least one machine it didn't stick
+# after a reboot and silently fell back to root-only, breaking the key
+# bridge until this file re-asserted the permission. A tmpfiles.d entry
+# re-applies it on every boot regardless, so add it as a backstop too.
+UINPUT_TMPFILES=/etc/tmpfiles.d/99-arcadia-uinput.conf
+if [ ! -f "$UINPUT_TMPFILES" ]; then
+  say "Adding a tmpfiles.d rule to keep /dev/uinput writable across reboots"
+  echo 'z /dev/uinput 0660 root input' | $SUDO tee "$UINPUT_TMPFILES" >/dev/null && \
+    $SUDO systemd-tmpfiles --create "$UINPUT_TMPFILES"
+fi
+
 # ---- optional: desktop-shortcut hardening ----------------------------------
 # An arcade deck's buttons send Ctrl/Alt/Shift and the stick sends arrows, so
 # e.g. P1 Button1+Button2+Left == Ctrl+Alt+Left == the desktop's switch-workspace

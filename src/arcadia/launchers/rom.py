@@ -42,11 +42,35 @@ def write_session_overlay(path, stdin: bool = True, extra=()) -> Path:
     return p
 
 
+def write_demo_overlay(path, scratch_dir) -> Path:
+    """Per-launch overlay for an attract-mode game demo (applied via
+    --appendconfig): redirects RetroArch's save file / save state directories
+    to a scratch folder so a demo can never touch the player's real save data,
+    whether or not Arcadia's own save system is involved for this game.
+    """
+    p = Path(path).expanduser()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    scratch = Path(scratch_dir).expanduser()
+    scratch.mkdir(parents=True, exist_ok=True)
+    lines = [
+        "# Arcadia attract-demo overlay (per launch; written by Arcadia).",
+        'config_save_on_exit = "false"',
+        'remap_save_on_exit = "false"',
+        f'savefile_directory = "{scratch}"',
+        f'savestate_directory = "{scratch}"',
+        'stdin_cmd_enable = "true"',
+    ]
+    p.write_text("\n".join(lines) + "\n")
+    return p
+
+
 class RomLauncher:
     def __init__(self, emulators: EmulatorConfig, runner=subprocess.run,
                  saves=None, clock=time.time, exit_watch=None,
                  session_overlay=None, popen=subprocess.Popen, layout_hook=None,
-                 quit_grace: float = 6.0, quit_gap: float = 0.4):
+                 quit_grace: float = 6.0, quit_gap: float = 0.4,
+                 demo_overlay=None, demo_scratch_dir=None,
+                 bridge_set=None, bridge_clear=None):
         self.emulators = emulators
         self._runner = runner
         self.saves = saves            # SaveManager, or None = saves untouched
@@ -57,15 +81,23 @@ class RomLauncher:
         # command channel (session overlay) and the combo sends QUIT, QUIT.
         self.exit_watch = exit_watch
         self.session_overlay = session_overlay
-        # layout_hook(item) -> (overlay lines, OSD message or None): per-game
-        # control layout (e.g. pinball flippers on the side buttons).
+        # layout_hook(item) -> (overlay lines, OSD message or None, bridge map):
+        # per-game control layout (e.g. pinball flippers on the side buttons).
         self.layout_hook = layout_hook
+        # bridge_set(mapping)/bridge_clear(): activate/deactivate the joystick
+        # deck's key-bridge (see hw/key_bridge.py) for this launch only.
+        self.bridge_set = bridge_set or (lambda mapping: None)
+        self.bridge_clear = bridge_clear or (lambda: None)
         self.osd_message = None
         self.osd_delay = 3.0
         self._popen = popen
         self.quit_grace = quit_grace
         self.quit_gap = quit_gap
         self.exited_by_combo = False
+        # Attract-mode game demos (play_demo): a scratch save/state overlay so a
+        # demo session can never write to the player's real save data.
+        self.demo_overlay = demo_overlay
+        self.demo_scratch_dir = demo_scratch_dir
 
     def can_handle(self, item: ContentItem) -> bool:
         return item.kind == ContentKind.ROM
@@ -113,6 +145,7 @@ class RomLauncher:
         finally:
             if started:
                 watcher.stop()
+            self.bridge_clear()
             try:
                 proc.stdin.close()
             except (OSError, ValueError, AttributeError):
@@ -147,13 +180,14 @@ class RomLauncher:
         overlays, extra = [], []
         use_session = self.session_overlay is not None and not spec.cmd
         use_combo = use_session and self.exit_watch is not None
-        layout_lines, self.osd_message = [], None
+        layout_lines, self.osd_message, bridge = [], None, {}
         if use_session and self.layout_hook is not None:
             try:
-                layout_lines, self.osd_message = self.layout_hook(item)
+                layout_lines, self.osd_message, bridge = self.layout_hook(item)
             except Exception:  # noqa: BLE001 - a layout must never block a launch
                 log.exception("control layout failed — launching with standard controls")
-                layout_lines, self.osd_message = [], None
+                layout_lines, self.osd_message, bridge = [], None, {}
+        self.bridge_set(bridge)        # overwrite any stale bridge from the last game
         if use_session:
             try:
                 write_session_overlay(self.session_overlay, stdin=use_combo,
@@ -201,3 +235,94 @@ class RomLauncher:
         if rc not in (0, None):
             return LaunchResult(False, f"emulator exited with code {rc}")
         return LaunchResult(True, f"launched {spec.title}: {item.title}")
+
+    # -- attract-mode game demos ------------------------------------------
+    def play_demo(self, item: ContentItem, seconds: float, any_key_factory=None) -> str:
+        """Launch ``item`` so its own built-in demo plays, for up to ``seconds``.
+
+        Returns ``"timeout"``, ``"key"`` (``any_key_factory`` fired first) or
+        ``"error"`` (not launchable, or it exited on its own). Never touches
+        saves, the scoreboard or credits — entirely separate from
+        :meth:`launch`. ``any_key_factory(on_fire) -> watcher-or-None``, same
+        shape as a watcher with ``start()``/``stop()``.
+        """
+        if self.demo_overlay is None or self.demo_scratch_dir is None:
+            return "error"
+        spec = self.emulators.get(item.console)
+        if spec is None or spec.cmd or not spec.enabled:
+            log.info("attract demo skipped for %s: no RetroArch core console", item.title)
+            return "error"
+        if not Path(item.target).exists():
+            log.warning("attract demo skipped for %s: ROM not found", item.title)
+            return "error"
+        if not self.emulators.core_available(spec, item.target):
+            log.warning("attract demo skipped for %s: core not installed", item.title)
+            return "error"
+        try:
+            write_demo_overlay(self.demo_overlay, self.demo_scratch_dir)
+        except OSError as exc:
+            log.warning("attract demo overlay not written: %s", exc)
+            return "error"
+        try:
+            cmd = self.emulators.build_command(
+                item.console, item.target, extra_overlays=[str(self.demo_overlay)])
+        except UnknownConsole:
+            return "error"
+        log.info("attract demo: %s (%.0fs)", item.title, seconds)
+        try:
+            return self._run_demo(cmd, seconds, any_key_factory)
+        except FileNotFoundError:
+            log.warning("attract demo skipped for %s: emulator not installed", item.title)
+            return "error"
+        except Exception as exc:  # noqa: BLE001 - a demo must never crash the cabinet
+            log.warning("attract demo failed for %s: %s", item.title, exc)
+            return "error"
+
+    def _run_demo(self, cmd, seconds: float, any_key_factory=None) -> str:
+        """Run RetroArch for a demo: quits on a timer or (if available) the
+        first key press, whichever comes first."""
+        proc = self._popen(cmd, stdin=subprocess.PIPE, text=True)
+        lock = threading.Lock()
+        result: dict = {"why": None}
+
+        def send(line: str) -> None:
+            with lock:
+                try:
+                    proc.stdin.write(line + "\n")
+                    proc.stdin.flush()
+                except (BrokenPipeError, OSError, ValueError):
+                    pass
+
+        def quit_now(why: str) -> None:
+            if result["why"] is not None:
+                return                      # already quitting
+            result["why"] = why
+            send("QUIT")
+            time.sleep(self.quit_gap)
+            send("QUIT")
+            try:
+                proc.wait(timeout=self.quit_grace)
+            except subprocess.TimeoutExpired:
+                log.warning("RetroArch ignored QUIT (demo) — terminating it")
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+        timer = threading.Timer(seconds, lambda: quit_now("timeout"))
+        timer.daemon = True
+        timer.start()
+        watcher = any_key_factory(lambda: quit_now("key")) if any_key_factory else None
+        started = watcher is not None and watcher.start()
+        try:
+            proc.wait()
+        finally:
+            timer.cancel()
+            if started:
+                watcher.stop()
+            try:
+                proc.stdin.close()
+            except (OSError, ValueError, AttributeError):
+                pass
+        return result["why"] or "error"

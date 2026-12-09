@@ -207,6 +207,25 @@ def test_two_player_recipes_shipped():
     assert [(e.score, e.player) for e in got] == [(400, 1), (50, 2)]
 
 
+def test_bomberman_live_score_and_title_top():
+    # Bomberman (NES): HUD "TIME 199  1200  LEFT 0" live in-round (checked
+    # against a real mid-round save), and the title screen's "TOP" record
+    # after a game ends (checked against a real save: "TOP......2500") —
+    # both read from the screen's tile map, ASCII digit tiles.
+    r = {x.key: x for x in S.load_recipes(ROOT / "config" / "score_recipes.toml")}["bomberman_nes"]
+    nmt = bytearray(0x800)
+    nmt[0x0050:0x0054] = b"1200"
+    mem = S.MemImage(bytes(0x800), nmt=bytes(nmt))
+    assert S.current_entry(mem, r).score == 1200
+    # Off-round (e.g. the title screen draws something else at that spot):
+    # non-digit tiles there must read as nothing, not garbage.
+    assert S.current_entry(S.MemImage(bytes(0x800), nmt=bytes([0xDD] * 0x800)), r) is None
+
+    nmt2 = bytearray(0x800)
+    nmt2[0x0351:0x0355] = b"2500"
+    assert S.table_entries(S.MemImage(bytes(0x800), nmt=bytes(nmt2)), r)[0].score == 2500
+
+
 def test_1943_score_from_ram():
     # 1943 NES keeps the score as one digit per byte at $0770-$0776 (33,300 here)
     r = {x.key: x for x in S.load_recipes(ROOT / "config" / "score_recipes.toml")}["n1943_nes"]

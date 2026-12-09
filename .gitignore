@@ -81,6 +81,8 @@ scripts/category_guesses.toml
 config/retroarch-video.cfg
 config/retroarch-saves.cfg
 config/retroarch-session.cfg
+config/retroarch-demo.cfg
+config/.arcadia-demo-scratch/
 
 # --- Personal / working notes -----------------------------------------------------
 ARCADIA_HANDOFF.md
@@ -109,3 +111,4 @@ htmlcov/
 *~
 .DS_Store
 .claude/
+*.code-workspace

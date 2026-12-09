@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "arcadia"
-version = "0.3.0"
+version = "0.4.0"
 description = "Coin-operated arcade cabinet platform for Linux (Raspberry Pi 5 and x86_64)"
 requires-python = ">=3.11"
 authors = [{ name = "Darrell Bessent" }]

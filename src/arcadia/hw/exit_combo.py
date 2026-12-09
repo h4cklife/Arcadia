@@ -88,6 +88,23 @@ class ComboTracker:
         return None
 
 
+class AnyKeyTracker:
+    """Fires once on the first key-down seen; pure (no I/O), fully testable.
+
+    Used for an attract-mode game demo, where a single press should return to
+    the menu — unlike :class:`ComboTracker`'s hold-to-exit combo for real play.
+    """
+
+    def __init__(self) -> None:
+        self.fired = False
+
+    def key(self, pressed: bool) -> str | None:
+        if pressed and not self.fired:
+            self.fired = True
+            return "fire"
+        return None
+
+
 def _import_evdev():
     try:
         import evdev  # noqa: PLC0415
@@ -210,6 +227,91 @@ class DeckExitWatcher:
                 except (BlockingIOError, OSError):
                     continue
             self.poll()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1)
+        for dev in self._devices:
+            try:
+                dev.close()
+            except OSError:
+                pass
+        self._devices = []
+
+
+class AnyKeyWatcher:
+    """Background thread: fires ``on_fire()`` once on the first key press from
+    any readable input device (deck or keyboard) — a single-press exit for an
+    attract-mode game demo, unlike :class:`DeckExitWatcher`'s hold combo.
+
+    Same evdev/read-only approach as :class:`DeckExitWatcher`; degrades the
+    same way (logged once) without the ``evdev`` package or device access.
+    """
+
+    def __init__(self, on_fire=None, evdev_mod=None):
+        self.tracker = AnyKeyTracker()
+        self.on_fire = on_fire or (lambda: None)
+        self._ev = evdev_mod
+        self._devices: list = []
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def _open_devices(self) -> list:
+        ev = self._ev
+        devices = []
+        for path in ev.list_devices():
+            try:
+                dev = ev.InputDevice(path)
+                if ev.ecodes.EV_KEY in dev.capabilities():
+                    devices.append(dev)
+                else:
+                    dev.close()
+            except OSError:
+                continue
+        return devices
+
+    def start(self) -> bool:
+        if self._ev is None:
+            self._ev = _import_evdev()
+        if self._ev is None:
+            log.warning("demo any-key exit off: python 'evdev' package not installed")
+            return False
+        try:
+            self._devices = self._open_devices()
+        except OSError as exc:
+            log.warning("demo any-key exit off: %s", exc)
+            return False
+        if not self._devices:
+            log.warning("demo any-key exit off: no readable input device (is the user "
+                        "in the 'input' group?)")
+            return False
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="demo-anykey", daemon=True)
+        self._thread.start()
+        return True
+
+    def _run(self) -> None:
+        ev = self._ev
+        fds = {dev.fd: dev for dev in self._devices}
+        while not self._stop.is_set():
+            try:
+                ready, _, _ = select.select(list(fds), [], [], 0.05)
+            except (OSError, ValueError):
+                break
+            for fd in ready:
+                dev = fds.get(fd)
+                try:
+                    for event in dev.read():
+                        if (event.type == ev.ecodes.EV_KEY
+                                and self.tracker.key(event.value == 1)):
+                            try:
+                                self.on_fire()
+                            except Exception:  # noqa: BLE001
+                                log.exception("demo any-key callback failed")
+                            return
+                except (BlockingIOError, OSError):
+                    continue
 
     def stop(self) -> None:
         self._stop.set()

@@ -29,6 +29,10 @@ from . import idle as idle_mod
 from . import temps_view
 from . import scoreboard_view as sb_view
 from ..common import sounds as snd_mod
+from ..common.attract_demos import SECONDS_CHOICES as DEMO_SECONDS_CHOICES
+from ..hw.deck import builtin_profiles as _deck_builtin_profiles
+from ..common.attract_demos import add_game as demo_add_game
+from ..common.attract_demos import remove_game as demo_remove_game
 
 
 def _cycle(options: list, current, step: int):
@@ -163,7 +167,8 @@ class GameOptionsScreen(_RowScreen):
 
     def __init__(self, saves, favorites, categories, on_library_change=None,
                  images=None, layouts=None, scoreboard=None,
-                 on_scores_change=None) -> None:
+                 on_scores_change=None, demo_cfg=None, demo_path=None,
+                 on_demo_change=None) -> None:
         super().__init__()
         self.scoreboard = scoreboard    # scores.Scoreboard, optional
         self.on_scores_change = on_scores_change or (lambda: None)
@@ -175,6 +180,11 @@ class GameOptionsScreen(_RowScreen):
         self.images = images
         self.item = None
         self.return_to = None
+        # Attract-mode game demos (F5 -> Attract demo): add/remove this game
+        # from config/attract_demos.toml.
+        self.demo_cfg = demo_cfg        # attract_demos.DemoConfig, optional
+        self.demo_path = demo_path      # config/attract_demos.toml path
+        self.on_demo_change = on_demo_change or (lambda: None)
 
     # -- lifecycle ------------------------------------------------------------
     def open(self, item, return_to=None) -> None:
@@ -192,6 +202,8 @@ class GameOptionsScreen(_RowScreen):
 
     def _build(self) -> None:
         rows: list[tuple] = [("header", "LIBRARY"), ("favorite",), ("category",)]
+        if self._is_rom() and self.demo_cfg is not None:
+            rows.append(("demo",))
         if self._is_rom() and self.layouts is not None:
             rows += [("header", "CONTROLS"), ("layout",)]
         recipe = (self.scoreboard.recipe_for(self.item)
@@ -233,6 +245,8 @@ class GameOptionsScreen(_RowScreen):
             return row[1], ""
         if kind == "favorite":
             return "Favorite", "♥ yes" if self.item.id in self.favorites else "no"
+        if kind == "demo":
+            return "Attract demo", "yes" if self._in_demo() else "no"
         if kind == "layout":
             mgr = self.layouts
             choice = mgr.choices.get(self.item.id)
@@ -321,6 +335,12 @@ class GameOptionsScreen(_RowScreen):
             self.favorites.save()
             self.on_library_change()
             self.status = "added to Favorites" if now else "removed from Favorites"
+        elif kind == "demo":
+            now = self.demo_cfg.toggle(self.item.id)
+            (demo_add_game if now else demo_remove_game)(self.demo_path, self.item.id)
+            self.on_demo_change()
+            self.status = ("added to attract demos (saved)" if now
+                           else "removed from attract demos (saved)")
         elif kind == "category":
             cur = self.categories.category_of(self.item.id)
             opts = list(CATEGORIES)
@@ -353,6 +373,10 @@ class GameOptionsScreen(_RowScreen):
     def _sb_key(self) -> str:
         r = self.scoreboard.recipe_for(self.item)
         return self.scoreboard.group_key(self.item, r) if r else self.item.id
+
+    def _in_demo(self) -> bool:
+        return self.demo_cfg is not None and any(g.id == self.item.id
+                                                  for g in self.demo_cfg.games)
 
     def _delete(self, row):
         kind = row[0]
@@ -406,7 +430,10 @@ class ConfigScreen(_RowScreen):
                  link_get=None, link_set=None, active_theme_get=None,
                  idle_get=None, idle_set=None, temps_get=None, temps_set=None,
                  units_get=None, units_set=None, sb_get=None, sb_set=None,
-                 snd_get=None, snd_set=None, snd_library=None, snd_preview=None) -> None:
+                 snd_get=None, snd_set=None, snd_library=None, snd_preview=None,
+                 demo_games_count: int = 0,
+                 demo_seconds_get=None, demo_seconds_set=None,
+                 deck_profile_get=None, deck_profile_set=None) -> None:
         super().__init__()
         self.saves = saves
         self.categories = categories
@@ -434,6 +461,14 @@ class ConfigScreen(_RowScreen):
         self.snd_set = snd_set              # (key, value) -> None, persists it
         self.snd_library = snd_library      # () -> sounds.Library
         self.snd_preview = snd_preview      # (choice "pack:sound" | None) -> None
+        # Attract-mode game demos: the rows only show up when at least one
+        # game is configured in config/attract_demos.toml.
+        self.demo_games_count = demo_games_count
+        self.demo_seconds_get = demo_seconds_get  # () -> default seconds per game
+        self.demo_seconds_set = demo_seconds_set  # (seconds) -> None, persists it
+        # Which deck profile is active (F3 calibrates whichever one this picks).
+        self.deck_profile_get = deck_profile_get  # () -> profile name
+        self.deck_profile_set = deck_profile_set  # (name) -> None, persists it (restart to apply)
 
     def open(self, keep_position: bool = False) -> None:
         self.status = ""
@@ -446,6 +481,9 @@ class ConfigScreen(_RowScreen):
 
     def _build(self) -> None:
         rows: list[tuple] = []
+        if self.deck_profile_get is not None:
+            rows += [("header", "ARCADE DECK (F3 calibrates this profile)"),
+                     ("deck_profile",)]
         if self.theme_get is not None and self.themes:
             rows += [("header", "APPEARANCE"), ("theme",)]
             if self.link_get is not None:
@@ -462,6 +500,11 @@ class ConfigScreen(_RowScreen):
             rows += [("header", "SCOREBOARD (high scores from saves)"), ("sb_display",),
                      ("sb_entries",), ("sb_speed",), ("sb_order",), ("sb_attract",),
                      ("sb_details",)]
+        if self.sb_get is not None and self.demo_games_count > 0:
+            rows += [("header", "ATTRACT DEMOS (games' own built-in demo when idle)"),
+                     ("demo_attract",)]
+            if self.demo_seconds_get is not None:
+                rows.append(("demo_seconds",))
         if self.boot_get is not None:
             rows += [("header", "BOOT SCREEN"), ("boot",)]
             if self.loop_get is not None:
@@ -533,6 +576,15 @@ class ConfigScreen(_RowScreen):
         if kind == "sb_attract":
             return "Alternate with boot animation", (
                 "on (when idle)" if self.sb_get("scoreboard_attract") else "off")
+        if kind == "demo_attract":
+            n = self.demo_games_count
+            return "Play game demos when idle", (
+                f"on ({n} game{'s' if n != 1 else ''})" if self.sb_get("attract_demos")
+                else "off")
+        if kind == "demo_seconds":
+            return "Default demo length", f"{self.demo_seconds_get()}s per game"
+        if kind == "deck_profile":
+            return "Deck profile", self.deck_profile_get()
         if kind == "snd_on":
             return "Menu sounds", "on" if self.snd_get("sounds") else "off"
         if kind == "snd_vol":
@@ -695,6 +747,19 @@ class ConfigScreen(_RowScreen):
             new = _cycle(list(sb_view.DETAILS), self.sb_get("scoreboard_details"), step)
             self.sb_set("scoreboard_details", new)
             self.status = f"game details: {sb_view.DETAILS_LABELS[new]} (saved)"
+        elif kind == "demo_attract":
+            new = not self.sb_get("attract_demos")
+            self.sb_set("attract_demos", new)
+            self.status = ("idle screen also plays games' own demos (saved)" if new
+                           else "idle screen: boot animation / scoreboard only (saved)")
+        elif kind == "demo_seconds":
+            new = _cycle(list(DEMO_SECONDS_CHOICES), self.demo_seconds_get(), step)
+            self.demo_seconds_set(new)
+            self.status = f"attract demos: {new}s per game (saved)"
+        elif kind == "deck_profile":
+            new = _cycle(list(_deck_builtin_profiles()), self.deck_profile_get(), step)
+            self.deck_profile_set(new)
+            self.status = f"deck profile: {new} (saved — restart Arcadia to apply)"
         elif kind == "temps_pos":
             new = _cycle(list(temps_view.POSITIONS), self.temps_get(), step)
             self.temps_set(new)
