@@ -583,3 +583,123 @@ def test_scoreboard_details_setting_and_f4_row(tmp_path):
         scr.handle(Action.RIGHT)
         seen.append(st["scoreboard_details"])
     assert seen == [5, 0, 3]
+
+
+# -- Visual Pinball X (VPReg.ini) ---------------------------------------------------------
+def _vpx_table(tmp_path, folder, ini_text=None):
+    d = tmp_path / "vpx" / folder
+    d.mkdir(parents=True)
+    (d / f"{folder}.vpx").write_bytes(b"")
+    if ini_text is not None:
+        (d / "user").mkdir()
+        (d / "user" / "VPReg.ini").write_text(ini_text)
+    return ContentItem(id=f"rom:vpx:{folder}", title=folder, kind=ContentKind.ROM,
+                       target=str(d / f"{folder}.vpx"), section="Roms", console="vpx",
+                       metadata={"console_title": "Visual Pinball"})
+
+
+def _hs_ini(scores, section="THE_BLIZZARD_OF_OZZ"):
+    lines = ["[BlizzardOfOzz-Data]", "LUTImage=0", f"[{section}]"]
+    for n, (s, name) in enumerate(scores, 1):
+        lines += [f"HighScore{n}={s}", f"HighScore{n}Name={name}"]
+    return "\n".join(lines + ["Credits=1", "TotalGamesPlayed=3"])   # no final newline
+
+
+def test_read_vpreg_keeps_case_and_skips_junk(tmp_path):
+    p = tmp_path / "VPReg.ini"
+    p.write_text("﻿; comment\nstray=1\n[A]\nHS1 = 1,500\nHN1= Ace \n[B]\nx=1=2\n")
+    assert S.read_vpreg(p) == {"A": {"HS1": "1,500", "HN1": "Ace"}, "B": {"x": "1=2"}}
+    assert S.read_vpreg(tmp_path / "missing.ini") == {}
+
+
+def test_vpx_builtin_reader_and_recipe(tmp_path):
+    recipes = S.load_recipes(ROOT / "config" / "score_recipes.toml")
+    blizz = _vpx_table(tmp_path, "Blizzard of Ozz",
+                       _hs_ini([(1290857, "DAB"), (259435, "DAB"), ("1E+05", "AAA"),
+                                (0, "BBB")]))
+    r = S.match_recipe(blizz, recipes, lambda it: set())
+    assert (r.key, r.section, r.entries) == ("auto:THE_BLIZZARD_OF_OZZ",
+                                             "THE_BLIZZARD_OF_OZZ", 4)
+    got = S.vpreg_entries(S.read_vpreg(S.vpreg_path(blizz)), r)
+    assert [(e.score, e.name) for e in got] == [(1290857, "DAB"), (259435, "DAB"),
+                                                (100000, "AAA")]          # 0 skipped
+    lol = _vpx_table(tmp_path, "LoL", "[lol_pinball]\nHS1=9785000\nHN1=AAA\n"
+                                      "HS2=6180000\nHN2=BBB\n")
+    r = S.match_recipe(lol, recipes, lambda it: set())
+    assert r.key == "lol_pinball_vpx" and r.entries == 5
+    assert [(e.score, e.name) for e in S.vpreg_entries(
+        S.read_vpreg(S.vpreg_path(lol)), r)] == [(9785000, "AAA"), (6180000, "BBB")]
+    odd = _vpx_table(tmp_path, "Odd", "[x]\nTopScore=5\n")
+    never = _vpx_table(tmp_path, "Never")                          # never played
+    assert S.match_recipe(odd, recipes, lambda it: set()) is None
+    assert S.match_recipe(never, recipes, lambda it: set()) is None
+
+
+def test_vpx_recipe_by_table_name(tmp_path):
+    p = tmp_path / "r.toml"
+    p.write_text('[game.t]\ntitle = "T"\nconsole = "vpx"\nsource = "vpreg"\n'
+                 'section = "S"\nvpx = ["My Table"]\n'
+                 '[game.t.table]\nentries = 2\nscore = "Best{n}"\n')
+    recipes = S.load_recipes(p)
+    it = _vpx_table(tmp_path, "My Table", "[S]\nBest1=10\nBest2=5\n")
+    r = S.match_recipe(it, recipes, lambda i: set())
+    assert r.key == "t" and r.key_name == ""
+    assert [(e.score, e.name) for e in S.vpreg_entries(
+        S.read_vpreg(S.vpreg_path(it)), r)] == [(10, ""), (5, "")]
+
+
+def test_new_entries_counts_duplicates():
+    E = S.Entry
+    before = [E(500, "AAA"), E(300, "DAB"), E(300, "DAB")]
+    after = [E(900, "DAB"), E(500, "AAA"), E(300, "DAB"), E(300, "DAB"), E(300, "DAB")]
+    assert [(e.score, e.name) for e in S.new_entries(before, after)] == [
+        (900, "DAB"), (300, "DAB")]
+
+
+def test_vpx_board_and_record_new_entries(tmp_path):
+    import os
+    recipes = S.load_recipes(ROOT / "config" / "score_recipes.toml")
+    blizz = _vpx_table(tmp_path, "Blizzard of Ozz",
+                       _hs_ini([(400000, "AAA"), (100000, "BBB")]))
+    epic = _vpx_table(tmp_path, "Pirates Life - Epic Metal",
+                      _hs_ini([(2000, "AAA")], section="PiratesLife2.0"))
+    split = _vpx_table(tmp_path, "Pirates Life - Split Enz",
+                       _hs_ini([(1000, "CCC")], section="PiratesLife2.0"))
+    never = _vpx_table(tmp_path, "BrainScan")
+    book = S.ScoreBook(tmp_path / "sb.json")
+    board = S.Scoreboard(recipes, FakeStore(), book, lambda it: set())
+    items = [blizz, epic, split, never]
+    games = {g.item_id: g for g in board.refresh(items)}
+    # one board entry per table folder (versions of a table stay separate)
+    assert set(games) == {blizz.id, epic.id, split.id}
+    assert games[split.id].title == "Pirates Life - Split Enz"
+    assert [e.score for e in games[epic.id].entries] == [2000]
+
+    ini = S.vpreg_path(blizz)
+    board.before_launch(blizz)
+    ini.write_text(_hs_ini([(1290857, "DAB"), (400000, "AAA"), (100000, "BBB")]))
+    os.utime(ini, (5000, 5000))
+    assert board.record_quit(blizz, None) is True
+    assert [(e.score, e.initials) for e in book.entries(blizz.id)] == [(1290857, "DAB")]
+    assert board.record_quit(blizz, None) is False              # no snapshot: once
+    top = {g.item_id: g for g in board.refresh(items)}[blizz.id].entries
+    assert [(e.label(), e.score) for e in top] == [("DAB", 1290857), ("AAA", 400000),
+                                                   ("BBB", 100000)]   # merged, not twice
+    # a game that doesn't make the list records nothing
+    board.before_launch(blizz)
+    os.utime(ini, (6000, 6000))
+    assert board.record_quit(blizz, None) is False
+
+
+def test_vpx_first_game_only_reads_the_list(tmp_path):
+    recipes = S.load_recipes(ROOT / "config" / "score_recipes.toml")
+    t = _vpx_table(tmp_path, "New")                            # no VPReg.ini yet
+    book = S.ScoreBook(tmp_path / "sb.json")
+    board = S.Scoreboard(recipes, FakeStore(), book, lambda it: set())
+    board.before_launch(t)
+    assert board.recipe_for(t) is None
+    (S.vpreg_path(t).parent).mkdir()
+    S.vpreg_path(t).write_text(_hs_ini([(100000, "AAA")]))   # the table's defaults
+    assert board.record_quit(t, None) is False and book.entries(t.id) == []
+    assert board.recipe_for(t).section == "THE_BLIZZARD_OF_OZZ"   # matched again
+    assert [g.item_id for g in board.refresh([t])] == [t.id]

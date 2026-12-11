@@ -12,8 +12,10 @@ import argparse
 import logging
 import queue
 import threading
+from pathlib import Path
 
 from ..common import config as cfgmod
+from ..common import control_presets
 from ..common import emulators as emumod
 from ..common import saves as savemod
 from ..common.attract_demos import load_demo_games, set_default_seconds
@@ -30,6 +32,7 @@ from ..hw import exit_combo as exitmod
 from ..hw import joystick_device as joydev
 from ..hw.joystick_input import JoystickDeckWatcher
 from ..hw.key_bridge import KeyBridge
+from ..launchers import vpinball as vpxmod
 from ..hw.emulator_input import (
     default_retroarch_cfg_path, hotkeys_to_disable, load_emulator_input,
     pygame_to_retroarch,
@@ -224,6 +227,8 @@ def main(argv: list[str] | None = None) -> int:
     setup("arcadia-ui")
     cfg = cfgmod.load(args.config)
     emu = emumod.load(cfg.emulators_path)
+    # Visual Pinball: {vpinball} = the build chosen in F4 (BGFX or OpenGL).
+    emu.placeholders["vpinball"] = str(vpxmod.program_path(cfg.root, cfg.vpinball_renderer))
 
     try:
         import pygame
@@ -354,6 +359,8 @@ def main(argv: list[str] | None = None) -> int:
         if (n <= 0 or item.kind != ContentKind.ROM
                 or item.console not in sb_view.RECIPE_CONSOLES):
             return []
+        if item.console == "vpx" and not scoresmod.vpreg_path(item).is_file():
+            return []                       # table never played: nothing saved yet
         r = scoreboard.cached_recipe(item)
         if r is scoresmod.Scoreboard._UNKNOWN:
             if item.id not in match_pending:
@@ -431,24 +438,40 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as exc:
             log.warning("could not save attract demo seconds: %s", exc)
 
-    # Which deck profile is active (xarcade / joystick / none) is wired up
-    # once at startup (deck, deck_screen, the joystick watcher and exit_watch
-    # all point at that one loaded `deck` object), so switching it here can't
-    # take effect live — it only persists the new profile's builtin defaults
-    # (calibrated the next time Arcadia starts), same as a hand edit of
-    # config/deck.toml's `profile = ` line. `deck_profile_box` tracks what was
-    # actually picked/saved this session, independent of the original `deck`
-    # object — otherwise the F4 row would keep reading `deck.name` and look
-    # stuck on the profile Arcadia booted with, no matter what you pick.
-    deck_profile_box = {"name": deck.name}
+    # Which deck profile is active is wired up once at startup (deck,
+    # deck_screen, the joystick watcher and exit_watch all point at that one
+    # loaded `deck` object), so switching it here can't take effect live — it
+    # writes the files and asks for a restart. Choices: the control presets in
+    # config/presets/controls/ ("preset:<name>": copies the deck's full mapping,
+    # calibration included) and the generic built-in profiles ("joystick",
+    # "none": their uncalibrated defaults). `deck_profile_box` tracks what was
+    # picked this session, so the F4 row doesn't look stuck on the boot choice.
+    _cur_preset = control_presets.current_preset(config_dir)
+    deck_profile_box = {"key": f"preset:{_cur_preset}" if _cur_preset
+                        else f"custom:{deck.name}"}
+
+    def deck_profile_choices() -> list[tuple[str, str]]:
+        out = [(f"preset:{p.name}", p.label)
+               for p in control_presets.list_presets(config_dir)]
+        return out + [("joystick", "Joystick (calibrate in F3)"), ("none", "None")]
 
     def deck_profile_get() -> str:
-        return deck_profile_box["name"]
+        return deck_profile_box["key"]
 
-    def deck_profile_set(name: str) -> None:
-        deck_profile_box["name"] = name
-        save_deck(builtin_profiles()[name], cfg.deck_path)
-        set_toast(f"deck profile: {name} (saved) — restart Arcadia to apply")
+    def deck_profile_set(key: str) -> None:
+        label = dict(deck_profile_choices()).get(key, key)
+        try:
+            if key.startswith("preset:"):
+                control_presets.apply_preset(config_dir, key[len("preset:"):])
+            else:
+                control_presets.backup(Path(cfg.deck_path))
+                save_deck(builtin_profiles()[key], cfg.deck_path)
+        except (control_presets.PresetError, KeyError, OSError) as exc:
+            log.warning("deck profile %s not applied: %s", key, exc)
+            set_toast(f"deck profile not changed: {exc}")
+            return
+        deck_profile_box["key"] = key
+        set_toast(f"deck profile: {label} (saved) — restart Arcadia to apply")
 
     refresh_scores()                        # reads saves while the boot screen plays
 
@@ -540,7 +563,10 @@ def main(argv: list[str] | None = None) -> int:
         # Lets a control on ANY pinned board inject a real keystroke (see
         # hw/key_bridge.py) — the only way for two independent joysticks to
         # OR into one player's RetroArch action (e.g. pinball flippers).
-        key_bridge = KeyBridge(sorted(set(layoutmod.BRIDGE_KEYS.values())))
+        # Its key set is fixed at creation: every key any layout may bridge
+        # (RetroArch flipper keys, Visual Pinball's keys).
+        key_bridge = KeyBridge(layoutmod.bridge_key_names(
+            layoutmod.load_layouts(config_dir / "control_layouts.toml")[1]))
         (log.info if key_bridge.available else log.warning)(
             "joystick key bridge: %s", "ready" if key_bridge.available else
             "OFF — no 'evdev' package or /dev/uinput access (see install.sh)")
@@ -600,6 +626,10 @@ def main(argv: list[str] | None = None) -> int:
     if not remap_dir or remap_dir == "default":
         remap_dir = str(default_retroarch_cfg_path().parent / "config" / "remaps")
     layouts_on, layout_defs = layoutmod.load_layouts(config_dir / "control_layouts.toml")
+    # Visual Pinball buttons: editable on the F3 deck screen (saved separately).
+    vpx_buttons = layoutmod.VpxButtons.attach(config_dir / "vpinball_buttons.toml",
+                                              layout_defs)
+    deck_screen.set_vpx_buttons(vpx_buttons)
     layout_mgr = layoutmod.LayoutManager(
         layout_defs, layouts_on, layoutmod.GameLayouts.load(config_dir / "game_layouts.toml"),
         layoutmod.Path(remap_dir), save_mgr.store.core_name,
@@ -635,6 +665,17 @@ def main(argv: list[str] | None = None) -> int:
                                      demo_path=cfg.attract_demos_path,
                                      on_demo_change=on_demo_change)
     consoles = [(g.key, g.name) for g in model.console_groups()]
+
+    def set_vpx_renderer(renderer: str) -> None:
+        cfg.vpinball_renderer = renderer
+        emu.placeholders["vpinball"] = str(vpxmod.program_path(cfg.root, renderer))
+        try:
+            cfgmod.set_ui_value(cfg.config_path, "vpinball_renderer", renderer)
+        except OSError as exc:
+            log.warning("could not save vpinball_renderer: %s", exc)
+
+    def vpx_renderer_installed(renderer: str) -> bool:
+        return vpxmod.program_path(cfg.root, renderer).is_file()
 
     def set_boot_style(choice: str) -> None:
         cfg.boot_style = choice
@@ -721,9 +762,13 @@ def main(argv: list[str] | None = None) -> int:
                                  snd_preview=sfx.preview,
                                  deck_profile_get=deck_profile_get,
                                  deck_profile_set=deck_profile_set,
+                                 deck_profile_choices=deck_profile_choices,
                                  demo_games_count=len(demo_cfg.games),
                                  demo_seconds_get=demo_seconds_get,
-                                 demo_seconds_set=demo_seconds_set)
+                                 demo_seconds_set=demo_seconds_set,
+                                 vpx_renderer_get=lambda: cfg.vpinball_renderer,
+                                 vpx_renderer_set=set_vpx_renderer,
+                                 vpx_renderer_installed=vpx_renderer_installed)
 
     def run_boot(choice: str, loop: bool = False, stop_after: float | None = None,
                  outcome: dict | None = None) -> bool:
@@ -829,6 +874,12 @@ def main(argv: list[str] | None = None) -> int:
                        pygame.JOYBUTTONDOWN, pygame.JOYHATMOTION}
 
     def launch_now(item, resume=None) -> None:
+        if item.kind == ContentKind.ROM:
+            with sb_lock:
+                try:
+                    scoreboard.before_launch(item)   # VPX: the table's list before play
+                except Exception:  # noqa: BLE001
+                    log.exception("scoreboard: could not read the table's scores")
         temp_mon.pause()                    # no sensor polling while a game runs
         try:
             _try_launch(item, cfg, client, launchers, set_toast, pygame, win_mode,

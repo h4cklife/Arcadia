@@ -8,6 +8,13 @@
 # (Genesis ".md" ROMs are covered by Roms/.gitignore — a global *.md rule would
 #  hide the documentation.)
 
+# --- Visual Pinball X: the program (scripts/fetch_vpinball.py) and loose tables ---
+# (tables normally live in Roms/vpx/, already ignored by Roms/.gitignore)
+Emulators/
+Tables/
+*.vpx
+*.directb2s
+
 # --- ROMs, disc images, game data and emulator saves, anywhere in the repo ---
 *.nes
 *.fds
@@ -82,6 +89,11 @@ config/retroarch-video.cfg
 config/retroarch-saves.cfg
 config/retroarch-session.cfg
 config/retroarch-demo.cfg
+# Visual Pinball's own settings (rewritten by VPX) + your F3 button choices
+config/vpinball.ini
+config/vpinball_buttons.toml
+# control files replaced by a control preset (installer / F4 → Deck profile)
+config/*.bak
 config/.arcadia-demo-scratch/
 
 # --- Personal / working notes -----------------------------------------------------
@@ -110,5 +122,11 @@ htmlcov/
 *.swp
 *~
 .DS_Store
-.claude/
+# Claude Code: personal settings stay local; the shared install-vpx-table skill
+# (.claude/skills/install-vpx-table/) is part of the repo.
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/install-vpx-table/
+.claude/skills/install-vpx-table/__pycache__/
 *.code-workspace

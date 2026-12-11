@@ -33,6 +33,11 @@ That one script, idempotently:
 | `--with-browser` | Also install Chromium (for the **Web** section). |
 | `--with-service` | Also install the boot-to-cabinet `systemd` units (off by default). |
 | `--skip-tests` | Don't run `pytest` at the end. |
+| `--controls <preset>` | Arcade controls without being asked: `xarcade` (default), `dragonrise` (two DragonRise joystick boards, the Arcadia cabinet's mapping) or `keep`. |
+| `--no-vpinball` | Don't download Visual Pinball X (x86_64 only). |
+
+The README lists the rest (`--no-pc-games`, `--no-free-games`, `--no-sound-packs`,
+`--harden`, ...); `./install.sh --help` shows them all.
 
 After it finishes:
 
@@ -83,6 +88,17 @@ python scripts/fetch_cores.py          # into ~/.config/retroarch/cores/
 `<arch>` is `x86_64` on a laptop or `arm64` on a Pi 5. You can also get these from
 **RetroArch > Online Updater > Core Downloader**.
 
+### 3b. Arcade controls and Visual Pinball (optional)
+
+```bash
+.venv/bin/python -m arcadia.common.control_presets list            # xarcade, dragonrise
+.venv/bin/python -m arcadia.common.control_presets apply dragonrise  # if that's your deck
+.venv/bin/python scripts/fetch_vpinball.py                         # Visual Pinball X (x86_64)
+```
+
+X-Arcade is already set up in a fresh clone. You can switch later in F4 → Deck
+profile.
+
 ### 4. Serial coin acceptor (optional)
 
 ```bash
@@ -121,4 +137,6 @@ for a cabinet).
   zip named by its short name (`pacman.zip`).
 - **PSX** — needs a BIOS placed where RetroArch expects it (`~/.config/retroarch/system/`).
 - **Arcade deck** — the X-Arcade is a keyboard/mouse HID; press **F3** in the UI to
-  calibrate/apply it. See the README's Controls section.
+  calibrate/apply it. Joystick boards: pick the matching preset in F4 → Deck
+  profile, then check **F3 → P1 device / P2 device**. See the README's
+  "Arcade deck and controls" section.

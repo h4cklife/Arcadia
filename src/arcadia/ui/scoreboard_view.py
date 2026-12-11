@@ -19,7 +19,7 @@ ORDER_LABELS = {"recent": "Recently played", "az": "A–Z", "score": "Highest sc
 DETAILS = (3, 5, 0)                     # top N in the game-details panel
 DETAILS_LABELS = {3: "top 3", 5: "top 5", 0: "off"}
 # Consoles a score recipe can be written for (save states / MAME .hi files).
-RECIPE_CONSOLES = ("nes", "snes", "arcade")
+RECIPE_CONSOLES = ("nes", "snes", "arcade", "vpx")
 NO_RECIPE_NOTE = ("No score recipe for this game", "README: Making a score recipe")
 
 

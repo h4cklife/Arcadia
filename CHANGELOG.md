@@ -1,5 +1,47 @@
 # Changelog
 
+## v0.5.0 — Visual Pinball, control presets
+
+- **Visual Pinball X**: a new **Visual Pinball** system for VPX tables.
+  `install.sh` downloads the official, unmodified VPX 10.8.1 Linux release from
+  GitHub (BGFX and OpenGL builds, pinned and SHA-256 checked; skip with
+  `--no-vpinball`). F4 → Visual Pinball → Renderer picks the build: **BGFX**
+  (default) can put the table's backglass on a second screen, with the score
+  drawn into its DMD strip; OpenGL draws it inside the playfield. Tables go in
+  `Roms/vpx/<Table name>/` (none are included), land in the **Pinball**
+  category, and use the table's wheel image (or another picture in its folder)
+  as box art. Arcadia re-applies borderless fullscreen and turns off VPX's
+  texture cache before each launch (it froze tables while loading).
+- **Deck buttons for pinball**: flippers on L2, nudges (R2 and the sticks),
+  launch, fire / lockbar, left and right magna saves, Start on both Start
+  buttons, and credits on the coin buttons (the boards' SE port) — typed as
+  VPX's own keys through Arcadia's virtual keyboard, with VPX's own joystick
+  handling switched off so nothing fires twice. Change them in F3 → **VISUAL
+  PINBALL BUTTONS** (`config/vpinball_buttons.toml`). The hold-to-exit combo
+  leaves a table, and quitting that way counts as a normal game (no refund).
+- **VPX high scores on the Scoreboard**: each table's own high-score list (from
+  `<table>/user/VPReg.ini`) shows in the Scoreboard tab, band, idle screen and
+  game details. The common `HighScoreN` keys are read automatically; other
+  tables get a short `source = "vpreg"` recipe (League of Legends included). A
+  new entry a game adds to a table's list is also kept in Arcadia's own record,
+  with the name typed into the table. Tables that run a PinMAME ROM aren't read
+  yet.
+- **Control presets**: ready-made control mappings in
+  `config/presets/controls/` — **X-Arcade** (the default) and **DragonRise
+  joysticks (Arcadia cabinet)**: two DragonRise boards with the original
+  cabinet's calibration, L2/R2, coins and RetroArch joypad binds. The installer
+  asks which one to use (`--controls xarcade|dragonrise|keep`), and F4 → Deck
+  profile now switches between the presets (plus a generic *Joystick* and
+  *None*) without losing a calibration; replaced files are kept as `*.bak`.
+  `python -m arcadia.common.control_presets save <name>` turns your own mapping
+  into a preset for another cabinet.
+- **Coin buttons on joystick decks**: `p1_coin` / `p2_coin` controls (calibrate
+  in F3) insert credits in the menu and in Visual Pinball tables.
+- **Claude Code skill for installing tables**: `.claude/skills/install-vpx-table/`
+  unpacks a table's downloads, picks the backglass / PuP option, and checks the
+  script for missing ROMs, Linux file-name case and Windows-only code, patching
+  it with a side-car script when needed. See README → Visual Pinball.
+
 ## v0.4.0 — joystick decks, attract-mode game demos
 
 - **Native joystick / gamepad decks**: a `joystick` deck profile for arcade

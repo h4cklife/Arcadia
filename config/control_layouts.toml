@@ -52,6 +52,20 @@ joy_flippers = { p1_l2 = "left", p1_r2 = "left", p2_l2 = "a", p2_r2 = "a" }
 flippers = { mouse_left = "l", mouse_right = "r" }
 joy_flippers = { p1_l2 = "l", p1_r2 = "l", p2_l2 = "r", p2_r2 = "r" }
 
+[layout.pinball.console.vpx]
+# Visual Pinball X (joystick deck): `joy_keys` maps a deck control straight to
+# the keyboard key VPX listens for by default, typed through the key bridge:
+#   left shift = left flipper   right shift = right flipper   return = launch ball
+#   left alt = fire / lockbar   1 = start game                5 = add credit
+#   left ctrl = left magna save (P1 K3)   right ctrl = right magna save (P2 K3)
+#   (tables also use magna saves as "action" buttons, e.g. to confirm a choice)
+#   z = nudge left              / = nudge right               space = nudge forward
+#   (bump the table: P1 R2 or P1 stick left = left, P2 R2 or P2 stick right =
+#    right, either stick up = forward; flippers are on P1 L2 / P2 L2)
+# Change them on the F3 deck screen (VISUAL PINBALL section) — that saves to
+# config/vpinball_buttons.toml, which overrides this line.
+joy_keys = { p1_l2 = "left shift", p2_l2 = "right shift", p1_b1 = "return", p2_b1 = "return", p1_b2 = "left alt", p2_b2 = "left alt", p1_b3 = "left ctrl", p2_b3 = "right ctrl", p1_start = "1", p2_start = "1", p1_coin = "5", p2_coin = "5", p1_r2 = "z", p1_left = "z", p2_r2 = "/", p2_right = "/", p1_up = "space", p2_up = "space" }
+
 [layout.pc]
 name = "PC Games (B4 fire, B7/B8 weapons)"
 auto_consoles = ["pc"]
