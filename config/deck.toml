@@ -1,8 +1,11 @@
 # Arcadia arcade-deck profile (Phase 5).
-# profile: a built-in ('xarcade' or 'none'). [keys] records calibrated
-# key names per control; [menu] maps a menu action to deck control ids.
+# profile: a built-in ('xarcade', 'joystick' or 'none'). [keys] records
+# calibrated key names per control; [menu] maps a menu action to deck
+# control ids. A 'joystick' profile also has [joy] (the raw joystick
+# signal per control) and [joystick] (which physical board is P1/P2).
 
 profile = "xarcade"
+kind = "keyboard"
 
 [keys]
 p1_up = "up"
@@ -42,3 +45,11 @@ right = ["p1_right"]
 select = ["p1_b1", "p1_start"]
 back = ["p1_b2"]
 insert_coin = ["coin1", "coin2"]
+favorite = ["p1_b3"]
+
+# Exit a game from the deck: hold these controls together for `hold`
+# seconds (a quick press-together, e.g. 2-player starts, does nothing).
+[exit]
+enabled = true
+combo = ["p1_start", "p2_start"]
+hold = 1.5

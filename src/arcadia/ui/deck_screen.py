@@ -11,6 +11,11 @@ The deck is a keyboard/mouse HID, so every control emits a keystroke. This scree
 
 Press F3 to open, arrows to move, Enter to calibrate / apply, R to reset a control
 to the built-in default, Esc to close.
+
+Joystick decks also get a **VISUAL PINBALL** section: one row per table action
+(flippers, launch, fire, start, credit) with the deck buttons that press it.
+Enter, then press a deck button to give it to that action (press a button the
+action already has to take it away); R puts the action back to its defaults.
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from ..common.layouts import VPX_ACTIONS
 from ..hw import joystick_device as joydev
 from ..hw.deck import DeckProfile, builtin_profiles, save_deck
 from ..hw.emulator_input import save_source, write_joypad_overlay, write_overlay
@@ -32,6 +38,9 @@ _IDENTIFY_DEBOUNCE_S = 0.12
 # Among signals seen for the same push, prefer the most "analog" one: a real
 # axis over a hat over a plain button. Lower = preferred.
 _SOURCE_PRIORITY = {"axis": 0, "hat": 1, "button": 2}
+# After a Visual Pinball button capture, the same press also arrives as a
+# synthetic menu key (e.g. Button 2 = "escape"): ignore keys this long.
+_VPX_SWALLOW_S = 0.5
 
 
 class DeckScreen:
@@ -56,6 +65,14 @@ class DeckScreen:
         # stop waiting for more and lock one in (see _IDENTIFY_DEBOUNCE_S).
         self._capture_candidates: list[tuple[str, str, str]] = []
         self._capture_deadline: float | None = None
+        self.vpx_buttons = None              # common.layouts.VpxButtons, or None
+        self.vpx_capturing: str | None = None   # action id while waiting for a press
+        self._swallow_until = 0.0
+        self._build_rows()
+
+    def set_vpx_buttons(self, vpx_buttons) -> None:
+        """Enable the VISUAL PINBALL section (joystick decks only)."""
+        self.vpx_buttons = vpx_buttons
         self._build_rows()
 
     def _build_rows(self) -> None:
@@ -68,6 +85,8 @@ class DeckScreen:
         for c in self.profile.controls:
             if c.group != "trackball":
                 self.rows.append(("control", c))
+        if self.vpx_buttons is not None and self.profile.kind == "joystick":
+            self.rows += [("vpx", aid) for aid, _, _ in VPX_ACTIONS]
 
     # -- lifecycle --------------------------------------------------------
     def open(self) -> None:
@@ -79,12 +98,20 @@ class DeckScreen:
         self.active = False
         self.capturing = False
         self.assigning = None
+        self.vpx_capturing = None
         self._capture_candidates = []
         self._capture_deadline = None
 
     # -- input ------------------------------------------------------------
     def handle_keydown(self, key_name: str) -> None:
         name = key_name.lower()
+        if self._clock() < self._swallow_until:
+            return                  # the deck press that just finished a capture
+        if self.vpx_capturing:
+            if name == "escape":
+                self.vpx_capturing = None
+                self.status = "cancelled"
+            return                  # otherwise wait for handle_joy_identify
         if self.capturing:
             self._apply_capture(name)
             return
@@ -121,6 +148,10 @@ class DeckScreen:
             elif kind == "device":
                 self.assigning = payload
                 self.status = f"press any button on the {payload.upper()} stick…  (Esc cancels)"
+            elif kind == "vpx":
+                self.vpx_capturing = payload
+                self.status = ("press a deck button to add it (or one it has, to remove "
+                               "it)…  (Esc cancels)")
             else:
                 self.capturing = True
                 self._capture_candidates = []
@@ -183,6 +214,9 @@ class DeckScreen:
         m = self.profile.control_for_joy(player, source, code)
         self.last_joy = f"{player} {source} {code}"
         self.last_match = m.label if m else "(unmapped)"
+        if self.vpx_capturing and self.vpx_buttons is not None:
+            self._vpx_capture(player, source, code)
+            return
         if self.capturing and self.profile.kind == "joystick":
             # Buffer briefly instead of locking in whichever signal arrives
             # first: a single push can trip more than one at once (see
@@ -192,8 +226,35 @@ class DeckScreen:
             if self._capture_deadline is None:
                 self._capture_deadline = self._clock() + _IDENTIFY_DEBOUNCE_S
 
+    def _vpx_capture(self, player: str, source: str, code: str) -> None:
+        """Give/take the pressed deck control to/from the action being edited.
+        One raw button may be several controls (e.g. Button 7 = L2): prefer the
+        one Visual Pinball already uses, else the first."""
+        action, self.vpx_capturing = self.vpx_capturing, None
+        self._swallow_until = self._clock() + _VPX_SWALLOW_S
+        matches = [c for c in self.profile.controls
+                   if c.source == source and c.joy_player == player and c.joy_code == code]
+        if not matches:
+            self.status = f"{player} {source} {code} is not a deck control — calibrate it first"
+            return
+        used = [c for c in matches if c.id in self.vpx_buttons.joy_keys]
+        ctrl = (used or matches)[0]
+        label = dict((a, lbl) for a, lbl, _ in VPX_ACTIONS)[action]
+        added = self.vpx_buttons.toggle(action, ctrl.id)
+        self.status = (f"{label}: {'added' if added else 'removed'} {ctrl.label} (saved — "
+                       f"next table launch)")
+
+    def _vpx_text(self, action: str) -> str:
+        names = [(self.profile.control(c).label if self.profile.control(c) else c)
+                 for c in self.vpx_buttons.controls_for(action)]
+        return ", ".join(names) or "—"
+
     def _reset_current(self) -> None:
         kind, ctrl = self.rows[self.idx]
+        if kind == "vpx":
+            self.vpx_buttons.reset(ctrl)
+            self.status = "reset to the default buttons (saved)"
+            return
         if kind != "control":
             return
         builtin = builtin_profiles().get(self.profile.name)
@@ -268,6 +329,19 @@ class DeckScreen:
                 value = "…press any button" if busy else self._device_label(slot)
                 text = f"{prefix} {slot.upper()} device: {value}"
                 screen.blit(font.render(text, True, color), (theme.MARGIN, y))
+                continue
+            if kind == "vpx":
+                if last_group != "vpx":
+                    last_group = "vpx"
+                    screen.blit(small.render("VISUAL PINBALL BUTTONS", True, theme.ACCENT_DIM),
+                                (theme.MARGIN, y - 2))
+                label = dict((a, lbl) for a, lbl, _ in VPX_ACTIONS)[payload]
+                busy = selected and self.vpx_capturing == payload
+                value = "…press a deck button" if busy else self._vpx_text(payload)
+                screen.blit(font.render(f"{prefix} {label}", True, color), (theme.MARGIN + 60, y))
+                screen.blit(font.render(value, True,
+                                        theme.COIN if selected else theme.TEXT_DIM),
+                            (theme.MARGIN + 340, y))
                 continue
             ctrl = payload
             if ctrl.group != last_group:

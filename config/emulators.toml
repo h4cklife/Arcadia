@@ -125,6 +125,23 @@ cores = { ".exe" = "nxengine", ".game" = "dinothawr", ".zip" = "xrick", ".deskto
 folder_launch = ["doukutsu.exe", "dinothawr.game", "data.zip"]
 enabled = true
 
+[console.vpx]
+title = "Visual Pinball"
+# Visual Pinball X tables (standalone, not RetroArch). The program is installed
+# by install.sh / scripts/fetch_vpinball.py into Emulators/vpinball-bgfx/ and
+# Emulators/vpinball-gl/ (one per renderer). One folder
+# per table: Roms/vpx/<Table name>/<Table name>.vpx — keep everything that came
+# in the table's download (.vbs, .directb2s, media folders) next to it.
+# Placeholders: {vpinball} = the VPX program for the renderer chosen in F4
+# (BGFX, the default: can show the backglass on a second screen; or OpenGL),
+# {config} = this config folder, {rom} = the table. config/vpinball.ini is VPX's
+# own settings file; Arcadia re-applies a few cabinet settings before every launch.
+extensions = [".vpx"]
+cmd = ["{vpinball}", "-Ini", "{config}/vpinball.ini", "-Play", "{rom}"]
+folder_launch = ["*.vpx"]
+enabled = true
+notes = "Install with ./install.sh (or python3 scripts/fetch_vpinball.py)."
+
 [console.psx]
 title = "PlayStation"
 extensions = [".cue", ".chd", ".pbp", ".bin"]

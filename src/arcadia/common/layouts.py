@@ -55,6 +55,24 @@ MARKER = "# Written by Arcadia (control layout); removed when the layout is turn
 # xdotool), while insert/home work and are unbound by default.
 BRIDGE_KEYS: dict[str, str] = {"left": "insert", "a": "home", "l": "insert", "r": "home"}
 
+# Visual Pinball X (a standalone program, not RetroArch): `joy_keys` maps a deck
+# control straight to the keyboard key VPX already listens for by default, typed
+# through the same uinput key bridge. (action id, label, VPX default key).
+VPX_ACTIONS: list[tuple[str, str, str]] = [
+    ("left_flipper", "Left flipper", "left shift"),
+    ("right_flipper", "Right flipper", "right shift"),
+    ("launch", "Launch ball", "return"),
+    ("fire", "Fire / lockbar", "left alt"),
+    ("left_magna", "Left magna save", "left ctrl"),
+    ("right_magna", "Right magna save", "right ctrl"),
+    ("start", "Start game", "1"),
+    ("coin", "Add credit", "5"),
+    ("left_nudge", "Nudge left", "z"),
+    ("right_nudge", "Nudge right", "/"),
+    ("center_nudge", "Nudge forward", "space"),
+]
+VPX_KEYS = {key for _, _, key in VPX_ACTIONS}
+
 DEFAULT_LAYOUTS = {
     "pinball": {
         "name": "Pinball flippers",
@@ -70,6 +88,17 @@ DEFAULT_LAYOUTS = {
             "snes": {"flippers": {"mouse_left": "l", "mouse_right": "r"},
                      "joy_flippers": {"p1_l2": "l", "p1_r2": "l",
                                       "p2_l2": "r", "p2_r2": "r"}},
+            # Visual Pinball: deck control -> VPX key (changeable in F3).
+            "vpx": {"joy_keys": {"p1_l2": "left shift", "p2_l2": "right shift",
+                                 "p1_b1": "return", "p2_b1": "return",
+                                 "p1_b2": "left alt", "p2_b2": "left alt",
+                                 "p1_b3": "left ctrl", "p2_b3": "right ctrl",
+                                 "p1_start": "1", "p2_start": "1",
+                                 "p1_coin": "5", "p2_coin": "5",
+                                 # bump the table: P1 R2 / P1 stick left = left,
+                                 # P2 R2 / P2 stick right = right, either stick up = forward
+                                 "p1_r2": "z", "p1_left": "z", "p2_r2": "/", "p2_right": "/",
+                                 "p1_up": "space", "p2_up": "space"}},
         },
     },
     # PC Games: B7/B8 switch weapons (the engines use RetroPad L2/R2, which no deck
@@ -107,7 +136,8 @@ class Layout:
         a mixed console such as PC) win over the plain console entry."""
         spec = (self.consoles.get(f"{console}:{core}") if core else None) \
             or self.consoles.get(console)
-        return spec if spec and (spec.get("flippers") or spec.get("joy_flippers")) else None
+        return spec if spec and (spec.get("flippers") or spec.get("joy_flippers")
+                                 or spec.get("joy_keys")) else None
 
 
 def _layouts_from_raw(raw: dict) -> dict[str, Layout]:
@@ -123,8 +153,11 @@ def _layouts_from_raw(raw: dict) -> dict[str, Layout]:
             joy_flips = {str(k): str(v).lower() for k, v in (c.get("joy_flippers") or {}).items()
                         if str(v).lower() in RETRO_IDS}
             moves = {str(k): str(v) for k, v in (c.get("move") or {}).items()}
-            if flips or joy_flips:
-                consoles[console] = {"flippers": flips, "joy_flippers": joy_flips, "move": moves}
+            joy_keys = {str(k): str(v).lower() for k, v in (c.get("joy_keys") or {}).items()
+                        if str(v).strip()}
+            if flips or joy_flips or joy_keys:
+                consoles[console] = {"flippers": flips, "joy_flippers": joy_flips,
+                                     "move": moves, "joy_keys": joy_keys}
         out[key] = Layout(key, str(spec.get("name", key)),
                           [str(c) for c in spec.get("categories", [])],
                           str(spec.get("message", "")), consoles,
@@ -146,6 +179,106 @@ def load_layouts(path: str | Path) -> tuple[bool, dict[str, Layout]]:
         return True, _layouts_from_raw(DEFAULT_LAYOUTS)
     layouts = _layouts_from_raw(raw.get("layout", {})) or _layouts_from_raw(DEFAULT_LAYOUTS)
     return bool(raw.get("enabled", True)), layouts
+
+
+def bridge_key_names(layouts: dict[str, Layout]) -> list[str]:
+    """Every key the uinput bridge may need to type (its key set is fixed when
+    the virtual keyboard is created): the RetroArch flipper keys, VPX's keys
+    and any key a layout's ``joy_keys`` names."""
+    names = set(BRIDGE_KEYS.values()) | VPX_KEYS
+    for lay in layouts.values():
+        for spec in lay.consoles.values():
+            names.update(spec.get("joy_keys", {}).values())
+    return sorted(names)
+
+
+class VpxButtons:
+    """F3 deck screen: which deck controls press which Visual Pinball action.
+
+    Edits the live ``joy_keys`` of the pinball layout's ``vpx`` entry (so the
+    next launch uses them) and saves them to their own small file
+    (``config/vpinball_buttons.toml``), which overrides the shipped defaults
+    in control_layouts.toml — that file is never rewritten.
+    """
+
+    def __init__(self, path: str | Path, joy_keys: dict[str, str],
+                 defaults: dict[str, str] | None = None):
+        self.path = Path(path)
+        self.joy_keys = joy_keys                      # shared, live
+        self.defaults = dict(defaults if defaults is not None else joy_keys)
+
+    @classmethod
+    def attach(cls, path: str | Path, layouts: dict[str, Layout],
+               layout_key: str = "pinball") -> "VpxButtons":
+        """Load the saved choice (if any) into ``layouts`` and return the editor."""
+        lay = layouts.get(layout_key)
+        if lay is None:
+            lay = layouts[layout_key] = Layout(layout_key, "Pinball flippers", ["Pinball"])
+        spec = lay.consoles.setdefault(
+            "vpx", {"flippers": {}, "joy_flippers": {}, "move": {}, "joy_keys": {}})
+        joy_keys = spec.setdefault("joy_keys", {})
+        if not joy_keys:
+            joy_keys.update(DEFAULT_LAYOUTS["pinball"]["console"]["vpx"]["joy_keys"])
+        editor = cls(path, joy_keys)
+        saved = cls._read(Path(path))
+        if saved is not None:
+            joy_keys.clear()
+            joy_keys.update(saved)
+        return editor
+
+    @staticmethod
+    def _read(path: Path) -> dict[str, str] | None:
+        try:
+            with open(path, "rb") as fh:
+                raw = tomllib.load(fh)
+        except (OSError, tomllib.TOMLDecodeError):
+            return None
+        keys = raw.get("joy_keys")
+        if not isinstance(keys, dict):
+            return None
+        return {str(c): str(k).lower() for c, k in keys.items() if str(k).lower() in VPX_KEYS}
+
+    def controls_for(self, action: str) -> list[str]:
+        key = self._key(action)
+        return sorted(c for c, k in self.joy_keys.items() if k == key)
+
+    def toggle(self, action: str, cid: str) -> bool:
+        """Give ``cid`` to ``action`` (moving it from any other action), or take
+        it away if it already has it. Saves. Returns True if now assigned."""
+        key = self._key(action)
+        if self.joy_keys.get(cid) == key:
+            del self.joy_keys[cid]
+            assigned = False
+        else:
+            self.joy_keys[cid] = key
+            assigned = True
+        self.save()
+        return assigned
+
+    def reset(self, action: str) -> None:
+        """Back to the shipped buttons for one action."""
+        key = self._key(action)
+        for cid in [c for c, k in self.joy_keys.items() if k == key]:
+            del self.joy_keys[cid]
+        for cid, k in self.defaults.items():
+            if k == key:
+                self.joy_keys[cid] = key
+        self.save()
+
+    def save(self) -> None:
+        lines = ["# Visual Pinball buttons (F3 deck screen): deck control -> VPX key.",
+                 "# Delete this file to go back to config/control_layouts.toml.",
+                 "", "[joy_keys]"]
+        lines += [f"{json.dumps(c)} = {json.dumps(k)}" for c, k in sorted(self.joy_keys.items())]
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text("\n".join(lines) + "\n")
+
+    @staticmethod
+    def _key(action: str) -> str:
+        for aid, _, key in VPX_ACTIONS:
+            if aid == action:
+                return key
+        raise KeyError(action)
 
 
 # -- per-game choices ----------------------------------------------------------------
@@ -211,6 +344,11 @@ def build_plan(layout: Layout, console: str, deck, use_remap: bool = True,
         # hw/key_bridge.py), added as an extra keyboard bind alongside the
         # stick's own native binding — RetroArch ORs keyboard + joypad binds
         # for one RetroPad button, so nothing existing is replaced.
+        if spec.get("joy_keys"):
+            # A standalone program (Visual Pinball): no RetroArch overlay, the
+            # bridge types the program's own keys directly.
+            return LayoutPlan(layout, [], {}, layout.message,
+                              bridge=dict(spec["joy_keys"]))
         lines, bridge, seen = [], {}, set()
         for cid, target in spec.get("joy_flippers", {}).items():
             key = BRIDGE_KEYS.get(target)

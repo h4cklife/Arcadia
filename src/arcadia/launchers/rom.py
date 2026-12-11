@@ -11,11 +11,11 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from pathlib import Path
 
 from ..common.emulators import EmulatorConfig, UnknownConsole
 from ..common.models import ContentItem, ContentKind
 from .base import LaunchResult
+from .vpinball import ini_from_cmd, prepare_vpx
 
 log = logging.getLogger("arcadia.rom")
 
@@ -152,6 +152,31 @@ class RomLauncher:
                 pass
         return proc
 
+    def _run_with_terminate(self, cmd):
+        """Run a standalone program (e.g. Visual Pinball) under the deck exit
+        combo: it has no command channel, so the combo terminates it (then
+        kills it if it hangs). Falls back to a plain wait if the watcher can't
+        start."""
+        proc = self._popen(cmd)
+
+        def on_fire() -> None:
+            self.exited_by_combo = True
+            proc.terminate()
+            try:
+                proc.wait(timeout=self.quit_grace)
+            except subprocess.TimeoutExpired:
+                log.warning("%s ignored terminate — killing it", cmd[0])
+                proc.kill()
+
+        watcher = self.exit_watch(lambda: None, lambda: None, on_fire)
+        started = watcher is not None and watcher.start()
+        try:
+            proc.wait()
+        finally:
+            if started:
+                watcher.stop()
+        return proc
+
     def launch(self, item: ContentItem, resume=None) -> LaunchResult:
         """Run the ROM. ``resume`` is a SaveSlot to continue from (or None)."""
         self.last_save = None
@@ -163,6 +188,16 @@ class RomLauncher:
             return LaunchResult(False, f"{spec.title} is disabled{note}")
         if not Path(item.target).exists():
             return LaunchResult(False, f"ROM file not found: {item.target}")
+
+        if spec.cmd and not self.emulators.core_available(spec, item.target):
+            how = ""
+            if item.console == "vpx":
+                renderer = ("gl" if "VPinballX_GL" in self.emulators.build_command(
+                    "vpx", item.target)[0] else "bgfx")
+                how = (f" Run: python3 scripts/fetch_vpinball.py --renderer {renderer}"
+                       " (or switch the renderer in F4).")
+            return LaunchResult(False, f"{spec.title} is not installed "
+                                       f"({spec.cmd[0]} not found).{how}")
 
         # For a libretro console, refuse up front if the core isn't installed —
         # launching RetroArch with a missing core crashes it (init_libretro_symbols).
@@ -180,8 +215,11 @@ class RomLauncher:
         overlays, extra = [], []
         use_session = self.session_overlay is not None and not spec.cmd
         use_combo = use_session and self.exit_watch is not None
+        # Visual Pinball: standalone, but driven by the deck through the key
+        # bridge (control layout) and closed by the exit combo (terminate).
+        is_vpx = item.console == "vpx" and bool(spec.cmd)
         layout_lines, self.osd_message, bridge = [], None, {}
-        if use_session and self.layout_hook is not None:
+        if (use_session or is_vpx) and self.layout_hook is not None:
             try:
                 layout_lines, self.osd_message, bridge = self.layout_hook(item)
             except Exception:  # noqa: BLE001 - a layout must never block a launch
@@ -209,11 +247,24 @@ class RomLauncher:
         except UnknownConsole:
             return LaunchResult(False, f"no emulator configured for '{item.console}'")
 
+        if is_vpx:
+            ini = ini_from_cmd(cmd)
+            if ini:
+                try:
+                    prepare_vpx(ini, item.target)
+                except OSError as exc:
+                    log.warning("VPX settings not prepared: %s", exc)
+
         log.info("launching %s: %s", item.title, cmd)
         started = self._clock()
         self.exited_by_combo = False
         try:
-            proc = self._run_with_combo(cmd) if use_combo else self._runner(cmd)
+            if use_combo:
+                proc = self._run_with_combo(cmd)
+            elif is_vpx and self.exit_watch is not None:
+                proc = self._run_with_terminate(cmd)
+            else:
+                proc = self._runner(cmd)
         except FileNotFoundError:
             return LaunchResult(
                 False,
@@ -222,6 +273,9 @@ class RomLauncher:
             )
         except Exception as exc:  # noqa: BLE001
             return LaunchResult(False, f"launch failed: {exc}")
+        finally:
+            if not use_combo:           # _run_with_combo clears it itself
+                self.bridge_clear()
 
         if self.saves is not None and overlays:
             try:
@@ -232,7 +286,7 @@ class RomLauncher:
                 log.warning("could not file save for %s: %s", item.title, exc)
 
         rc = getattr(proc, "returncode", 0)
-        if rc not in (0, None):
+        if rc not in (0, None) and not self.exited_by_combo:
             return LaunchResult(False, f"emulator exited with code {rc}")
         return LaunchResult(True, f"launched {spec.title}: {item.title}")
 

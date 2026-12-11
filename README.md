@@ -45,6 +45,10 @@ console and arcade games, classic PC games, built-in mini-games and web links.
   for development. Shown as currency or abstract credits.
 - 🎮 **Emulated games** — NES, SNES, N64, Genesis, Atari 2600, arcade (MAME),
   PlayStation and more through RetroArch, one folder per console.
+- 🎳 **Visual Pinball** — Visual Pinball X tables with deck buttons for
+  flippers, nudges, launch, magna saves and coins, the backglass on a second
+  screen, and their high scores on the Scoreboard. The installer downloads VPX;
+  tables come from the VPX community.
 - 🖥️ **PC games** — Doom, Freedoom, Wolfenstein 3D, Quake and DOS games; the
   installer adds the free shareware episodes and Freedoom.
 - 🆓 **Free games out of the box** — 17 classic coin-ops released free by their
@@ -59,9 +63,10 @@ console and arcade games, classic PC games, built-in mini-games and web links.
   picker (screenshot, date, play time, optional initials).
 - 📋 **Game details** — year, publisher, players, rating, series, play stats and
   arcade descriptions next to the box art.
-- 🏆 **Scoreboard** — high scores read straight from save states and MAME
-  high-score files, scrolling like movie credits in a Scoreboard tab, a band at
-  the top of the menus, and on the idle screen. Both players of 2-player games
+- 🏆 **Scoreboard** — high scores read straight from save states, MAME
+  high-score files and Visual Pinball tables' own high-score lists, scrolling
+  like movie credits in a Scoreboard tab, a band at the top of the menus, and on
+  the idle screen. Both players of 2-player games
   are recorded, each with their own initials.
 - 🔊 **Menu sounds** — four built-in arcade sound packs plus two free CC0
   packs, with a sound for every menu action, each one changeable.
@@ -70,7 +75,8 @@ console and arcade games, classic PC games, built-in mini-games and web links.
 - 🕹️ **Arcade deck support** — X-Arcade profile, calibration, a hold-to-exit
   combo, pinball flippers on the side buttons and a PC-games layout; also a
   native joystick/gamepad profile for non-keyboard encoder boards, with
-  per-player device assignment for two identical boards.
+  per-player device assignment for two identical boards. Control presets
+  (X-Arcade, DragonRise joysticks) are picked at install and switched in F4.
 - 🌡️ **Temperatures** — CPU, GPU and SSD readout on the menu and settings
   screens.
 - 🧰 **One-step installer** for apt-based Linux, with an optional
@@ -106,6 +112,8 @@ Useful options:
 | `--no-free-games` | don't download the free arcade and freeware games |
 | `--accept-mame-terms` | accept the free arcade ROMs' non-commercial terms without being asked |
 | `--no-sound-packs` | don't download the free CC0 menu-sound packs (built-in sounds still work) |
+| `--no-vpinball` | don't download Visual Pinball X (x86_64 only; see [Visual Pinball](#visual-pinball)) |
+| `--controls <preset>` | pick the arcade controls without being asked: `xarcade` (default), `dragonrise` or `keep` (see [Control presets](#control-presets)) |
 | `--harden` / `--no-harden` | apply / never offer the desktop-shortcut hardening |
 | `--skip-tests` | don't run pytest at the end |
 
@@ -449,8 +457,9 @@ entry); otherwise player 2 shows as `2UP`. One-player games ask once, as before.
 - **Idle screen** — the boot animation and a full-screen scoreboard take turns
   (`attract_boot_seconds` / `attract_scores_seconds`) until a button is pressed.
 - **Game details** — the highlighted game's top 3 sit under its details on the
-  right ("no scores yet" until it has some). NES, SNES and arcade games without a
-  recipe say so, pointing here: see [Making a score recipe](#making-a-score-recipe).
+  right ("no scores yet" until it has some). NES, SNES and arcade games, and
+  played VPX tables whose scores Arcadia can't find, say so when they have no
+  recipe, pointing here: see [Making a score recipe](#making-a-score-recipe).
 
 **F4 → Scoreboard**: show as *Tab*, *Band*, *Tab + band* or *Off*; scores per game
 (3–5); scroll speed; game order (recently played, A–Z, highest score); alternate
@@ -465,6 +474,19 @@ level and table are in memory and how they're encoded — matched by ROM checksu
 1943, Galaga, Ms. Pac-Man, Pinball, Rollerball, Airwolf; SNES BreakThru!; arcade
 Pac-Man and Asteroids. Scores need the game's save mode on (or MAME's high-score
 saving for arcade games).
+
+**Visual Pinball tables** keep their own high-score list in
+`Roms/vpx/<table>/user/VPReg.ini`, a plain text file the table writes when a game
+ends. Arcadia shows that list for each table (versions of a table, like the two
+Pirates Life tables, keep separate lists). Most tables use the keys
+`HighScore1` / `HighScore1Name`… and need no recipe; tables that name them
+differently get a short `source = "vpreg"` recipe (League of Legends is included
+as the example). When a game adds a new entry to a table's list, Arcadia also
+records it, with the name typed into the table, so it stays on the Scoreboard
+after the table's list pushes it out. A table only saves scores that make its
+list, so a game that doesn't reach it isn't recorded. Tables that run a
+PinMAME ROM (e.g. Centaur) keep their scores inside the ROM's save and aren't
+read yet.
 
 #### Making a score recipe
 
@@ -504,6 +526,11 @@ A recipe is a few lines of TOML — the format (score encodings, screen-memory
 reads, 2-player fields) is documented at the top of `config/score_recipes.toml`
 if you'd rather write one by hand. Some games keep no score worth reading (puzzle
 games like Kickle Cubicle, party games like Mr. Boom); those are left out.
+
+**Visual Pinball tables** need no detective work: play the table once, open
+`Roms/vpx/<table>/user/VPReg.ini`, and write down the section and the key names
+of its scores (and names, if any). The VPX part of `config/score_recipes.toml`
+shows the format; League of Legends is the example.
 
 ### Game details
 
@@ -571,16 +598,46 @@ buttons insert coins. **F3** opens the deck screen:
 **F1** shows and rebinds Arcadia's menu keys (`config/controls.toml`) and the
 emulator's player buttons (`config/emulator_input.toml` → overlay applied at launch).
 
+### Control presets
+
+A control preset is a ready-made control mapping for one kind of deck. The
+installer asks which one your cabinet has (X-Arcade unless you pick another), and
+**F4 → Deck profile** switches between them later:
+
+| Preset | For |
+|---|---|
+| **X-Arcade** (`xarcade`) | the X-Arcade Tankstick or any keyboard-style deck — the default |
+| **DragonRise joysticks (Arcadia cabinet)** (`dragonrise`) | two DragonRise USB encoder boards wired like the original Arcadia cabinet: calibration, L2/R2 flipper buttons, coins, and the RetroArch joypad binds |
+
+Applying a preset copies its files from `config/presets/controls/<name>/` into
+`config/` — `deck.toml`, `retroarch-input.cfg`, and `vpinball_buttons.toml` if
+the preset has one (otherwise the Visual Pinball buttons go back to the shipped
+defaults). The files it replaces are kept as `*.bak`. Restart Arcadia afterwards:
+the deck is wired up once at start-up.
+
+The DragonRise preset pins P1 and P2 to the original cabinet's USB ports. On
+other hardware, press **F3** and redo **P1 device / P2 device** (below).
+
+Recalibrated in F3? The row then shows the profile as *custom*. To keep your own
+mapping as a preset (e.g. to set up a second cabinet the same way):
+
+```bash
+.venv/bin/python -m arcadia.common.control_presets save my-cabinet   # current files -> preset
+.venv/bin/python -m arcadia.common.control_presets list
+.venv/bin/python -m arcadia.common.control_presets apply my-cabinet  # on the other machine
+```
+
 ### Native joystick / gamepad decks
 
 A deck like the X-Arcade is a keyboard HID — it just types. A generic arcade
 button-encoder board (e.g. a "DragonRise"-chipset board) is a **true joystick**
 instead: Linux sees it as a joystick device, not a keyboard, so it sends no
 keystrokes at all — pressing it does nothing in a text editor, by design.
-**F4 → Deck profile** switches between `xarcade` / `joystick` / `none` (saved
-immediately; takes effect on the next restart, since the deck is wired up
-once at startup). Pick `joystick` for this kind of board, or any other USB
-gamepad — **F3** then shows two extra steps:
+**F4 → Deck profile** offers the [control presets](#control-presets) plus
+*Joystick (calibrate in F3)* and *None* (saved immediately; takes effect on the
+next restart, since the deck is wired up once at startup). Two DragonRise boards
+wired like the Arcadia cabinet: pick the DragonRise preset. Any other joystick
+board or USB gamepad: pick *Joystick* — **F3** then shows two extra steps:
 
 - **P1 device / P2 device** — press Enter, then press any button on the
   physical board that should be that player. Two boards of the same model
@@ -637,6 +694,123 @@ a layout).
 | Select | automap | automap |
 | Start | game menu | game menu |
 
+### Visual Pinball
+
+Visual Pinball X (VPX), a free, open-source pinball simulator (GPLv3+, by the
+Visual Pinball team), gets its own **Visual Pinball** system. `install.sh`
+downloads two builds of a pinned VPX 10.8.1 release — the official, unmodified
+release from [github.com/vpinball/vpinball](https://github.com/vpinball/vpinball)
+(x86_64 Linux, each checked by SHA-256) — into `Emulators/`. Skip
+them with `--no-vpinball`, or run `.venv/bin/python scripts/fetch_vpinball.py`
+later (`--renderer bgfx` or `--renderer gl` for just one). Choose which one plays
+in **F4 → Visual Pinball → Renderer**:
+
+- **BGFX** (default) can show a table's backglass on a second screen.
+- **OpenGL** can only draw the backglass inside the playfield screen.
+
+**Tables aren't included.** Download them from the VPX community (VPUniverse,
+VPForums) and give each table its own folder:
+
+```
+Roms/vpx/<Table name>/<Table name>.vpx    # the folder name becomes the menu title
+Roms/vpx/<Table name>/...                 # keep everything else from the download:
+                                          #   .directb2s backglass, music/, .Flex DMD folder...
+Roms/vpx/<Table name>/pinmame/roms/<rom>.zip   # only for tables that run a real machine's ROM
+```
+
+Tables land in the **Pinball** category (change it with F5). For box art,
+Arcadia uses `<Table name>.png` if present, else a picture from the table folder
+(a "wheel" image first). Original tables run as they are. Tables that recreate
+a real machine (the script says `cGameName = "..."`) also need that machine's
+PinMAME ROM in `pinmame/roms/`, which you have to supply yourself.
+
+Buttons on a joystick deck (Arcadia types VPX's own default keys through the
+same virtual keyboard used for the flippers; VPX's own joystick handling is
+switched off so nothing fires twice):
+
+| Action | Deck buttons |
+|---|---|
+| Left flipper | P1 L2 |
+| Right flipper | P2 L2 |
+| Nudge left | P1 R2, P1 stick left |
+| Nudge right | P2 R2, P2 stick right |
+| Nudge forward | P1 or P2 stick up |
+| Launch ball | P1 Button 1, P2 Button 1 |
+| Fire / lockbar | P1 Button 2, P2 Button 2 |
+| Left magna save | P1 Button 3 |
+| Right magna save | P2 Button 3 |
+| Start game | P1 Start, P2 Start |
+| Add credit | P1 Coin, P2 Coin (the boards' SE port) |
+| Leave the table | hold P1 Start + P2 Start (the exit combo) |
+
+Many modern tables use a magna save as their "action" button, e.g. to
+confirm a choice picked with the flippers.
+
+Change them on the **F3** deck screen, **VISUAL PINBALL BUTTONS** section:
+select an action, press Enter, then press a deck button. That adds the button,
+or removes it if the action already has it. **R** restores an action's default
+buttons. Your choices are saved in `config/vpinball_buttons.toml`; to take them
+to another cabinet, save them into a [control preset](#control-presets).
+
+**Backglass on a second screen** (BGFX only): VPX picks screens by name. Find
+the names in `~/.local/share/VPinballX/10.8/vpinball.log` (they look like
+`DELL S2319HN 23"`), then set these in `config/vpinball.ini`:
+
+```
+PlayfieldDisplay    = <playfield screen name>
+BackglassOutput     = 1
+BackglassDisplay    = <backglass screen name>
+BackglassFullScreen = 1
+```
+
+Tables with a DMD (score display) on a "2 screen" backglass leave a dark strip
+for it. To draw the score there, also set (section `[Plugin.B2SLegacy]`):
+
+```
+BackglassDMDOverlay = 1
+BackglassDMDAutoPos = 1
+```
+
+The backglass picture comes from the table's `.directb2s` file. A table without
+one leaves that screen empty.
+
+**PuP packs** (PinUP Player video packs, e.g. for The Matrix or Blizzard of Ozz)
+go in `Roms/vpx/<Table name>/pupvideos/<pack name>/`. Their option `.bat` files
+are Windows-only: copy the chosen option's `*.pup` files from
+`PuP-Pack_Options/<option>/` into the pack folder by hand (for a playfield +
+backglass cabinet, the "2 screen" option). "Desktop" options need a Windows tool
+to float the videos over the table and don't work on Linux. PuP packs play a lot
+of video: on a modest PC, close other programs while playing, and look for a
+"Slow PC" option in the table's F12 menu.
+
+VPX keeps its own settings in `config/vpinball.ini`. Before every launch,
+Arcadia re-applies borderless fullscreen and turns off VPX's texture cache
+(it froze tables while loading on the cabinet). Everything else you set in
+VPX's in-game menu (F12) is kept.
+
+#### Installing tables with Claude Code
+
+Table downloads vary a lot — media packs, PuP packs, backglass variants, ROMs,
+file names whose upper/lower case only matters on Linux, scripts that call
+Windows-only features. This repository includes a [Claude Code](https://claude.com/claude-code)
+skill, `.claude/skills/install-vpx-table/`, that does the whole job: it unpacks
+the downloads, reads their instructions, picks the right backglass and PuP
+option, checks the table's script for missing ROMs, case mismatches and
+Windows-only code (fixing them without touching the table file), and tells you
+what's still needed. Open Claude Code in the Arcadia folder and say, for example:
+
+```text
+I downloaded a pinball table to ~/Downloads (Table.vpx, Media Pack.zip,
+Table-PuP.zip). Please check it will work on this machine and install it.
+```
+
+Known limits:
+- Some tables use Windows-only script features and show a script error on
+  Linux (the skill above can often patch them with a side-car script); Future
+  Pinball (`.fpt`) tables don't run at all.
+- Attract demos don't cover VPX tables, and the Scoreboard doesn't read tables
+  that run a PinMAME ROM (see [Scoreboard](#scoreboard)).
+
 ### Cabinet hardening
 
 Deck buttons send Ctrl / Alt / Shift and the stick sends arrows, so play can
@@ -669,7 +843,10 @@ the coin → credit map, play costs and the `[coin_acceptor]` backend:
 | `config/controls.toml` | menu key map (F1) |
 | `config/emulator_input.toml` | emulator player-1 buttons (F1) |
 | `config/deck.toml` | arcade deck profile, calibration, exit combo, joystick device pinning (F3) |
-| `config/control_layouts.toml` | per-game control layouts (pinball, PC games) |
+| `config/presets/controls/` | control presets (X-Arcade, DragonRise) — installer `--controls`, F4 → Deck profile |
+| `config/control_layouts.toml` | per-game control layouts (pinball, PC games, Visual Pinball buttons) |
+| `config/vpinball_buttons.toml` | Visual Pinball buttons chosen in F3 (overrides the layout file) |
+| `config/vpinball.ini` | Visual Pinball X's own settings |
 | `config/overrides.toml` | rename games / consoles, swap artwork |
 | `config/themes.toml` | your own colour themes |
 | `config/score_recipes.toml` | where each game keeps its score (Scoreboard) |
@@ -711,9 +888,16 @@ Roms/  Games/  Sounds/  config/  scripts/  firmware/  systemd/  tests/
   Junkala), freeware and open-source games from the libretro
   buildbot, a GPL test ROM, and — only if you accept their terms — arcade ROMs
   their owners released for free, non-commercial use, straight from mamedev.org.
+- **Visual Pinball X** is free software by the Visual Pinball team (GPLv3+, with
+  some older parts under its earlier license; see `docs/license.txt` in its
+  folder). The installer downloads the official, unmodified Linux release from
+  [github.com/vpinball/vpinball](https://github.com/vpinball/vpinball); Arcadia
+  doesn't bundle or change it. **No pinball tables or PinMAME ROMs are
+  included** — get tables from their authors (VPUniverse, VPForums) and use only
+  ROMs you're entitled to.
 - **Coin-operated and wagering features** are provided for home and hobby use.
   Check the laws where you live before operating a cabinet that takes money or
   pays out.
 - Arcadia is not affiliated with or endorsed by Nintendo, Sega, Sony, Atari,
-  id Software, Valve, X-Arcade, RetroArch / libretro or any other company named
-  here. All trademarks belong to their owners.
+  id Software, Valve, X-Arcade, RetroArch / libretro, the Visual Pinball team or
+  any other company or project named here. All trademarks belong to their owners.

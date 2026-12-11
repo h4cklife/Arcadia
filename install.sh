@@ -21,6 +21,18 @@
 #                                #   terms without being asked
 #   ./install.sh --no-sound-packs  # don't download the free CC0 menu-sound packs
 #                                #   (the built-in sound packs still work)
+#   ./install.sh --no-vpinball   # don't download Visual Pinball X (BGFX + OpenGL
+#                                #   builds, ~320 MB; x86_64 only) for the
+#                                #   "Visual Pinball" system
+#   ./install.sh --controls xarcade     # arcade controls preset without asking:
+#   ./install.sh --controls dragonrise  #   xarcade (default) | dragonrise (two
+#   ./install.sh --controls keep        #   DragonRise USB joystick boards, the
+#                                #   original Arcadia cabinet's mapping) | keep
+#                                #   (leave the current control files alone)
+#
+# Arcade controls: asked once in an interactive terminal (default X-Arcade);
+# a non-interactive run keeps the current control files. Change it later in
+# F4 -> Deck profile.
 #
 # By default, when a supported desktop (XFCE/GNOME) is detected on a non-WSL box,
 # the installer OFFERS to run scripts/harden_cabinet.sh (prompts yes/no); it never
@@ -39,8 +51,14 @@ WITH_PC_GAMES=1
 WITH_FREE_GAMES=1
 MAME_TERMS=""
 WITH_SOUND_PACKS=1
+WITH_VPINBALL=1
+CONTROLS=ask        # ask (prompt if interactive) | keep | <preset name>
+_want_controls=0
 for arg in "$@"; do
+  if [ "$_want_controls" -eq 1 ]; then CONTROLS="$arg"; _want_controls=0; continue; fi
   case "$arg" in
+    --controls)     _want_controls=1 ;;
+    --controls=*)   CONTROLS="${arg#--controls=}" ;;
     --no-os)        WITH_OS=0 ;;
     --with-browser) WITH_BROWSER=1 ;;
     --with-service) WITH_SERVICE=1 ;;
@@ -51,10 +69,14 @@ for arg in "$@"; do
     --no-free-games) WITH_FREE_GAMES=0 ;;
     --accept-mame-terms) MAME_TERMS="--accept-mame-terms" ;;
     --no-sound-packs) WITH_SOUND_PACKS=0 ;;
-    -h|--help)      sed -n '2,27p' "$0"; exit 0 ;;
+    --no-vpinball)  WITH_VPINBALL=0 ;;
+    -h|--help)      sed -n '2,/^set -euo/{/^set -euo/!p}' "$0"; exit 0 ;;
     *) echo "unknown option: $arg (try --help)"; exit 2 ;;
   esac
 done
+if [ "$_want_controls" -eq 1 ]; then
+  echo "--controls needs a preset name: xarcade | dragonrise | keep"; exit 2
+fi
 
 say()  { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m!  %s\033[0m\n' "$*"; }
@@ -125,6 +147,44 @@ EXTRAS="ui,serial,dev"
 .venv/bin/python -m pip install --upgrade pip
 .venv/bin/python -m pip install -e ".[${EXTRAS}]"
 
+# ---- arcade controls (control preset) --------------------------------------
+# A preset = config/presets/controls/<name>/ (deck.toml, retroarch-input.cfg,
+# optional vpinball_buttons.toml), copied into config/ (old files -> *.bak).
+say "Arcade controls"
+if [ "$CONTROLS" = "ask" ]; then
+  if [ -t 0 ]; then
+    echo "   Which controls does this cabinet have?"
+    echo "     1) X-Arcade (keyboard-style deck)                     [default]"
+    echo "     2) DragonRise joystick boards (the Arcadia cabinet's mapping)"
+    echo "     3) Keep my current control files"
+    printf '   You can change this later in F4 -> Deck profile. Choice [1]: '
+    read -r _ans
+    case "$_ans" in
+      2) CONTROLS=dragonrise ;;
+      3) CONTROLS=keep ;;
+      *) CONTROLS=xarcade ;;
+    esac
+  else
+    CONTROLS=keep
+    echo "   non-interactive shell: keeping the current control files"
+    echo "   (pick one with --controls xarcade|dragonrise, or later in F4)"
+  fi
+fi
+if [ "$CONTROLS" = "keep" ]; then
+  echo "   keeping the current control files"
+elif .venv/bin/python -m arcadia.common.control_presets apply "$CONTROLS" \
+       --config-dir "$REPO/config"; then
+  echo "   control preset: $CONTROLS"
+  if [ "$CONTROLS" = "dragonrise" ]; then
+    echo "   Note: P1/P2 are pinned to the original cabinet's USB ports. If the"
+    echo "   boards answer as the wrong player (or not at all), press F3 in Arcadia"
+    echo "   and redo 'P1 device' / 'P2 device'."
+  fi
+else
+  warn "control preset '$CONTROLS' not applied (see the error above);"
+  warn "available: .venv/bin/python -m arcadia.common.control_presets list"
+fi
+
 # ---- non-apt emulator cores ------------------------------------------------
 say "Fetching emulator cores not in apt (N64 / Atari / Arcade / PC / Freeware)"
 .venv/bin/python scripts/fetch_cores.py || \
@@ -164,6 +224,23 @@ if [ "$WITH_SOUND_PACKS" -eq 1 ]; then
     warn "sound packs failed; re-run: .venv/bin/python scripts/fetch_sounds.py"
 else
   say "Free menu-sound packs: skipped (--no-sound-packs)"
+fi
+
+# ---- Visual Pinball X (standalone) -----------------------------------------
+# Pinned release from GitHub (BGFX + OpenGL builds, picked in F4), checked by
+# SHA-256 -> Emulators/vpinball-bgfx/ and Emulators/vpinball-gl/.
+# Tables (not included) go in Roms/vpx/<Table name>/<Table name>.vpx.
+if [ "$WITH_VPINBALL" -eq 1 ] && [ "$ARCH" = "x86_64" ]; then
+  say "Installing Visual Pinball X (github.com/vpinball/vpinball)"
+  echo "   Visual Pinball X — free software (GPLv3+) by the Visual Pinball team."
+  echo "   Downloading the official release from github.com/vpinball/vpinball."
+  echo "   (Skip it with --no-vpinball.)"
+  .venv/bin/python scripts/fetch_vpinball.py || \
+    warn "Visual Pinball failed; re-run: .venv/bin/python scripts/fetch_vpinball.py"
+elif [ "$WITH_VPINBALL" -eq 1 ]; then
+  say "Visual Pinball X: skipped (no Linux build for $ARCH)"
+else
+  say "Visual Pinball X: skipped (--no-vpinball)"
 fi
 
 # ---- serial permissions ----------------------------------------------------

@@ -10,6 +10,12 @@ live and how they're encoded. Sources:
     core's own snapshot (Nestopia ``NST`` "RAM" chunk, Snes9x ``RAM:`` block).
   * Arcade (MAME 2003-Plus) ``.hi`` files — the memory regions listed for the game
     in MAME's hiscore.dat, concatenated; recipe addresses are file offsets.
+  * Visual Pinball X tables — ``<table folder>/user/VPReg.ini``, where a table's
+    script keeps its high-score table (``SaveValue``) as plain text. Most tables
+    use ``HighScoreN`` / ``HighScoreNName`` keys, which are read without a recipe;
+    a recipe names the section and keys of tables that do it differently. A table
+    saves only scores that make its list, so Arcadia records a VPX score when a new
+    entry appears in that list during a game.
 
 Two kinds of score:
   * ``table`` — the game's own high-score table (names + scores + levels).
@@ -227,7 +233,7 @@ class Recipe:
     console: str
     crcs: set[str] = field(default_factory=set)      # ROM CRC32s (NES/SNES)
     romsets: set[str] = field(default_factory=set)   # MAME romset names (arcade)
-    source: str = "state"                            # state | hi
+    source: str = "state"                            # state | hi | vpreg
     # current score at quit: places to look, in order (first non-zero wins)
     scores: list[Field] = field(default_factory=list)
     scores2: list[Field] = field(default_factory=list)   # player 2 (2-player games)
@@ -239,6 +245,11 @@ class Recipe:
     t_level: Field | None = None
     verified: bool = True
     notes: str = ""
+    # VPX (source = "vpreg"): VPReg.ini section + key templates ("{n}" = 1, 2, ...)
+    section: str = ""
+    vpx: set[str] = field(default_factory=set)       # table folder / .vpx names
+    key_score: str = ""
+    key_name: str = ""
 
 
 def load_recipes(path: str | Path) -> list[Recipe]:
@@ -251,6 +262,16 @@ def load_recipes(path: str | Path) -> list[Recipe]:
     out = []
     for key, g in (raw.get("game") or {}).items():
         table = g.get("table") or {}
+        if str(g.get("source", "")) == "vpreg":
+            out.append(Recipe(
+                key=key, title=str(g.get("title", key)), console=str(g.get("console", "vpx")),
+                source="vpreg", section=str(g.get("section", "")),
+                vpx={str(v).lower() for v in g.get("vpx", [])},
+                entries=int(table.get("entries", 0)),
+                key_score=str(table.get("score", "HighScore{n}")),
+                key_name=str(table.get("name", "")),
+                verified=bool(g.get("verified", True)), notes=str(g.get("notes", ""))))
+            continue
         out.append(Recipe(
             key=key, title=str(g.get("title", key)), console=str(g.get("console", "")),
             crcs={str(c).upper() for c in g.get("crc", [])},
@@ -268,7 +289,10 @@ def load_recipes(path: str | Path) -> list[Recipe]:
 
 
 def match_recipe(item, recipes: list[Recipe], crcs_of) -> Recipe | None:
-    """The recipe for a content item (arcade: by romset; NES/SNES: by ROM CRC)."""
+    """The recipe for a content item (arcade: by romset; NES/SNES: by ROM CRC;
+    VPX: by table name or VPReg.ini section, else the built-in HighScoreN reader)."""
+    if item.console == "vpx":
+        return match_vpx_recipe(item, recipes)
     stem = Path(item.target).stem.lower()
     candidates = [r for r in recipes if r.console == item.console]
     for r in candidates:
@@ -281,6 +305,97 @@ def match_recipe(item, recipes: list[Recipe], crcs_of) -> Recipe | None:
         if r.crcs & crcs:
             return r
     return None
+
+
+# -- Visual Pinball X: VPReg.ini ------------------------------------------------------------
+def vpreg_path(item) -> Path:
+    """Where VPX keeps the table's saved values: ``<table folder>/user/VPReg.ini``."""
+    return Path(item.target).parent / "user" / "VPReg.ini"
+
+
+def read_vpreg(path: str | Path) -> dict[str, dict[str, str]]:
+    """``{section: {key: value}}`` from a VPReg.ini ({} if missing / unreadable).
+    Keys keep their case; a key repeated in a section keeps its last value."""
+    out: dict[str, dict[str, str]] = {}
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return out
+    sec = None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line[0] in ";#":
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            sec = out.setdefault(line[1:-1].strip(), {})
+        elif sec is not None and "=" in line:
+            k, v = line.split("=", 1)
+            sec[k.strip()] = v.strip()
+    return out
+
+
+def _vpx_number(text: str) -> int | None:
+    try:
+        v = int(float(text.replace(",", "")))
+    except (ValueError, OverflowError):
+        return None
+    return v if v > 0 else None
+
+
+def vpreg_entries(sections: dict[str, dict[str, str]], r: Recipe) -> list[Entry]:
+    """The table's high-score list, in its own order."""
+    values = sections.get(r.section, {})
+    out = []
+    for n in range(1, r.entries + 1):
+        s = _vpx_number(values.get(r.key_score.format(n=n), ""))
+        if s is None:
+            continue
+        name = values.get(r.key_name.format(n=n), "") if r.key_name else ""
+        out.append(Entry(s, name.strip()))
+    return out
+
+
+def auto_vpx_recipe(item, sections: dict[str, dict[str, str]]) -> Recipe | None:
+    """A recipe for a table that keeps the common ``HighScoreN`` / ``HighScoreNName``
+    keys (the first section that has ``HighScore1``)."""
+    for name, values in sections.items():
+        if "HighScore1" not in values:
+            continue
+        n = 1
+        while f"HighScore{n + 1}" in values:
+            n += 1
+        return Recipe(key=f"auto:{name}", title=item.title, console="vpx",
+                      source="vpreg", section=name, entries=n,
+                      key_score="HighScore{n}", key_name="HighScore{n}Name")
+    return None
+
+
+def match_vpx_recipe(item, recipes: list[Recipe]) -> Recipe | None:
+    """A VPX table's recipe: one naming the table (folder or .vpx name), else one
+    whose section is in the table's VPReg.ini, else the built-in reader."""
+    names = {Path(item.target).stem.lower(), Path(item.target).parent.name.lower()}
+    candidates = [r for r in recipes if r.console == "vpx" and r.source == "vpreg"]
+    for r in candidates:
+        if r.vpx & names:
+            return r
+    sections = read_vpreg(vpreg_path(item))
+    for r in candidates:
+        if not r.vpx and r.section in sections:
+            return r
+    return auto_vpx_recipe(item, sections)
+
+
+def new_entries(before: list[Entry], after: list[Entry]) -> list[Entry]:
+    """Entries of ``after`` that weren't in ``before`` (same score + name counted
+    as many times as it appears) — the scores just added to a table's list."""
+    left = [(e.score, e.name) for e in before]
+    out = []
+    for e in after:
+        if (e.score, e.name) in left:
+            left.remove((e.score, e.name))
+        else:
+            out.append(e)
+    return out
 
 
 # -- reading a game's scores ----------------------------------------------------------------
@@ -472,6 +587,7 @@ class Scoreboard:
         self.book = book
         self._crcs_of = crcs_of             # item -> set of ROM CRCs (cached by caller)
         self._match: dict[str, Recipe | None] = {}
+        self._before: dict[str, list[Entry] | None] = {}   # VPX: table list at launch
         self.games: list[BoardGame] = []
 
     def recipe_for(self, item) -> Recipe | None:
@@ -501,6 +617,13 @@ class Scoreboard:
         current score of each save into the ScoreBook (once per save)."""
         table: list[Entry] = []
         newest = 0.0
+        if recipe.source == "vpreg":
+            path = vpreg_path(item)
+            try:
+                newest = path.stat().st_mtime
+            except OSError:
+                return table, newest
+            return vpreg_entries(read_vpreg(path), recipe), newest
         if recipe.source == "hi":
             hi = self._hi_file(item)
             if hi is not None:
@@ -529,12 +652,17 @@ class Scoreboard:
 
     @staticmethod
     def group_key(item, recipe: Recipe) -> str:
-        """Board entry id: one per game (several ROM files of the same game merge)."""
+        """Board entry id: one per game (several ROM files of the same game merge).
+        VPX: one per table folder (versions of a table keep separate lists)."""
+        if item.console == "vpx":
+            return item.id
         return f"{item.console}:{recipe.key}"
 
     def _has_saves(self, item) -> bool:
         if item.console == "arcade":
             return self._hi_file(item) is not None
+        if item.console == "vpx":
+            return vpreg_path(item).is_file()
         return bool(self.store.slots(item.console, item.target))
 
     def refresh(self, items, entries: int = 5, order: str = "recent") -> list[BoardGame]:
@@ -542,7 +670,7 @@ class Scoreboard:
         are computed for a handful of files, not the whole library)."""
         groups: dict[str, dict] = {}
         for it in items:
-            if it.console not in ("nes", "snes", "arcade") or not self._has_saves(it):
+            if it.console not in ("nes", "snes", "arcade", "vpx") or not self._has_saves(it):
                 continue
             r = self.recipe_for(it)
             if r is None:
@@ -569,7 +697,7 @@ class Scoreboard:
                 continue
             it, r = g["item"], g["recipe"]
             newest = max([g["newest"]] + [e.when for e in top])
-            games.append(BoardGame(key, r.title,
+            games.append(BoardGame(key, it.title if it.console == "vpx" else r.title,
                                    (it.metadata or {}).get("console_title", it.console),
                                    top, r.level_label, newest))
         if order == "az":
@@ -581,8 +709,44 @@ class Scoreboard:
         self.games = games
         return games
 
+    def before_launch(self, item) -> None:
+        """Before a game: remember a VPX table's high-score list, so the entries
+        added during the game can be found afterwards (None = no list yet)."""
+        if item.console != "vpx":
+            return
+        self._match.pop(item.id, None)      # the table may have saved new keys
+        r = self.recipe_for(item)
+        path = vpreg_path(item)
+        self._before[item.id] = (vpreg_entries(read_vpreg(path), r)
+                                 if r is not None and path.is_file() else None)
+
+    def _record_vpx(self, item) -> bool:
+        """After a VPX game: file each entry the game added to the table's list,
+        with the name typed into the table. A table seen for the first time (no
+        list before the game) is only read: its default entries aren't scores."""
+        before = self._before.pop(item.id, None)
+        self._match.pop(item.id, None)
+        r = self.recipe_for(item)
+        path = vpreg_path(item)
+        if r is None or before is None or not path.is_file():
+            return False
+        added = False
+        src = ScoreBook.src_key(path)
+        now = time.time()
+        for i, e in enumerate(new_entries(before, vpreg_entries(read_vpreg(path), r))):
+            if self.book.record(item.id, Entry(e.score, when=now, origin="arcadia"),
+                                f"{src}#{i}", initials=e.name):
+                added = True
+                log.info("scoreboard: %s — %s scored %s", item.title, e.name or "?",
+                         f"{e.score:,}")
+        if added:
+            self.book.save()
+        return added
+
     def record_quit(self, item, slot) -> bool:
         """After a game: file the score from the save just written (if any)."""
+        if item.console == "vpx":
+            return self._record_vpx(item)
         r = self.recipe_for(item)
         if r is None or not r.scores or slot is None:
             return False

@@ -32,6 +32,8 @@ class CategoryMap:
 
     def category_of(self, item_id: str) -> str:
         cat = self.games.get(item_id, {}).get("category", "")
+        if not cat and item_id.startswith("rom:vpx:"):
+            return "Pinball"            # Visual Pinball tables, unless set in F5
         return cat if cat in CATEGORIES else UNCATEGORIZED
 
     def source_of(self, item_id: str) -> str:

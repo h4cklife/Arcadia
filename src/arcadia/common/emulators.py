@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import glob
 import platform
+import shutil
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -110,6 +111,14 @@ class ConsoleSpec:
 class EmulatorConfig:
     defaults: EmuDefaults
     consoles: dict[str, ConsoleSpec]
+    # Runtime placeholders for standalone commands, set by the app (e.g.
+    # {vpinball} -> the Visual Pinball build chosen in F4). Resolved per launch.
+    placeholders: dict[str, str] = field(default_factory=dict)
+
+    def _subst(self, part: str) -> str:
+        for name, value in self.placeholders.items():
+            part = part.replace("{" + name + "}", value)
+        return part
 
     # -- lookups ----------------------------------------------------------
     def get(self, console: str) -> ConsoleSpec | None:
@@ -155,8 +164,13 @@ class EmulatorConfig:
         return str(Path(first).expanduser() / fname)
 
     def core_available(self, spec: ConsoleSpec, target: str | None = None) -> bool:
+        """Libretro: the core's .so exists. Standalone ``cmd``: its program exists
+        (an absolute path, or a name found on PATH)."""
         if spec.cmd:
-            return True
+            prog = self._subst(spec.cmd[0])
+            if "/" in prog:
+                return Path(prog).expanduser().is_file()
+            return shutil.which(prog) is not None
         return Path(self.resolve_core(spec, spec.core_for(target))).is_file()
 
     # -- command construction --------------------------------------------
@@ -169,7 +183,8 @@ class EmulatorConfig:
         if spec is None:
             raise UnknownConsole(console)
         if spec.cmd:
-            return [part.format(rom=rom_path) for part in spec.cmd]
+            # str.replace, not str.format: paths may contain braces.
+            return [self._subst(part).replace("{rom}", rom_path) for part in spec.cmd]
         core = self.resolve_core(spec, spec.core_for(rom_path))
         cmd = [self.defaults.retroarch, *self.defaults.retroarch_args]
         # Apply any overlays that exist, video first then input, in one
@@ -208,13 +223,19 @@ def load(path: str | Path) -> EmulatorConfig:
         video_appendconfig=_resolve(d.get("video_appendconfig", "retroarch-video.cfg")),
     )
     consoles: dict[str, ConsoleSpec] = {}
+    # Standalone commands may use {config} (this config folder) and {arcadia}
+    # (the install folder above it), resolved here; {rom} is filled per launch.
+    def _cmd_part(part) -> str:
+        return (str(part).replace("{config}", str(cfg_dir))
+                .replace("{arcadia}", str(cfg_dir.parent)))
+
     for key, c in raw.get("console", {}).items():
         consoles[key] = ConsoleSpec(
             key=key,
             title=c.get("title", key),
             extensions=list(c.get("extensions", [])),
             core=c.get("core", ""),
-            cmd=list(c.get("cmd", [])),
+            cmd=[_cmd_part(part) for part in c.get("cmd", [])],
             enabled=bool(c.get("enabled", True)),
             notes=c.get("notes", ""),
             cores={(k if k.startswith(".") else "." + k).lower(): str(v)

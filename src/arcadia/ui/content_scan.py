@@ -52,6 +52,29 @@ def _find_boxart(console_dir: Path, stem: str) -> str:
     return ""
 
 
+# Picture names a Visual Pinball table download usually ships, best first.
+_TABLE_ART_HINTS = ("wheel", "backglass", "promo", "playfield", "pinball")
+
+
+def _find_table_art(folder: Path) -> str:
+    """Box art for a folder game with no matching image (Visual Pinball tables):
+    a picture inside the folder or one level down, preferring a wheel image,
+    then backglass, promo, ... then any picture at the top level."""
+    found: list[Path] = []
+    for base in (folder, *(d for d in sorted(folder.iterdir()) if d.is_dir())):
+        try:
+            found += [p for p in sorted(base.iterdir())
+                      if p.is_file() and p.suffix.lower() in _ART_EXT]
+        except OSError:
+            continue
+    for hint in _TABLE_ART_HINTS:
+        for p in found:
+            if hint in p.stem.lower():
+                return str(p)
+    top = [p for p in found if p.parent == folder]
+    return str(top[0]) if top else ""
+
+
 def folder_launch_file(folder: Path, patterns: list[str], allowed: set[str]) -> Path | None:
     """The file a folder game launches with: ``<folder name>.<ext>`` (a unique
     name keeps its RetroArch saves apart from other folders' — e.g. shareware
@@ -148,6 +171,8 @@ def scan_roms(cfg: Config, emulators: EmulatorConfig | None = None,
                     continue
                 name = entry.name
                 art = _find_boxart(console_dir, name) or _find_boxart(entry, name)
+                if not art and console == "vpx":
+                    art = _find_table_art(entry)
             elif entry.is_file() and entry.suffix.lower() in allowed:
                 f, name = entry, entry.stem
                 art = _find_boxart(console_dir, name)

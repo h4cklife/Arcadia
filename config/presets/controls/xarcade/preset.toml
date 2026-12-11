@@ -1,0 +1,4 @@
+# Arcadia control preset — applied by the installer (--controls xarcade) or
+# F4 → Deck profile. Copies deck.toml and retroarch-input.cfg into config/.
+label = "X-Arcade"
+description = "X-Arcade (or any keyboard-style) deck: it types keys, no drivers needed"

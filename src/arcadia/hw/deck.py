@@ -287,16 +287,20 @@ def _joystick() -> DeckProfile:
                                     player, "button", player, "10"))
         controls.append(DeckControl(f"{player}_r2", f"{p} R2", keys["r2"],
                                     player, "button", player, "11"))
+        # Coin: a DragonRise board's "SE" (select) port — raw button 8 on the
+        # cabinet. Calibrate in F3 if a board numbers it differently.
+        controls.append(DeckControl(f"{player}_coin", f"{p} Coin", keys["coin"],
+                                    player, "button", player, "8"))
         return controls
 
     p1_keys = {"up": "up", "down": "down", "left": "left", "right": "right",
               "b1": "return", "b2": "escape", "b3": "space", "b4": "left shift",
               "b5": "z", "b6": "x", "b7": "c", "b8": "5", "start": "1",
-              "l2": "v", "r2": "b"}
+              "l2": "v", "r2": "b", "coin": "3"}
     p2_keys = {"up": "r", "down": "f", "left": "d", "right": "g",
               "b1": "a", "b2": "s", "b3": "q", "b4": "w",
               "b5": "e", "b6": "[", "b7": "]", "b8": "6", "start": "2",
-              "l2": "t", "r2": "y"}
+              "l2": "t", "r2": "y", "coin": "4"}
     controls = side("p1", p1_keys) + side("p2", p2_keys)
     menu_bindings = {
         Action.UP.value: ["p1_up"],
@@ -305,7 +309,7 @@ def _joystick() -> DeckProfile:
         Action.RIGHT.value: ["p1_right"],
         Action.SELECT.value: ["p1_b1", "p1_start"],
         Action.BACK.value: ["p1_b2"],
-        Action.INSERT_COIN.value: ["p1_b8", "p2_b8"],
+        Action.INSERT_COIN.value: ["p1_coin", "p2_coin", "p1_b8", "p2_b8"],
         Action.FAVORITE.value: ["p1_b3"],
     }
     retro_p1 = {

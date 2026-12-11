@@ -46,6 +46,7 @@ class Config:
     display_index: int = 0  # which monitor to use (multi-head desktops)
     boot_style: str = "hacker"  # boot animation (see ui/bootscreen.py), random, off
     boot_loop: bool = True      # replay the boot animation until a button is pressed
+    vpinball_renderer: str = "bgfx"  # Visual Pinball build: bgfx | gl
     idle_boot_minutes: int = 3  # menu idle this long -> back to the boot screen (0 = off)
     temps_position: str = "auto"  # CPU/GPU/SSD readout: auto|top|credits|footer|off
     temps_units: str = "F"        # F | C
@@ -156,6 +157,8 @@ def load(path: str | Path | None = None, root: Path | None = None) -> Config:
     style = str(ui.get("boot_style", "hacker")).lower()
     cfg.boot_style = style if style in BOOT_CHOICES else "hacker"
     cfg.boot_loop = bool(ui.get("boot_loop", True))
+    vr = str(ui.get("vpinball_renderer", "bgfx")).strip().lower()
+    cfg.vpinball_renderer = vr if vr in ("bgfx", "gl") else "bgfx"
     try:
         cfg.idle_boot_minutes = max(0, int(ui.get("idle_boot_minutes", 3)))
     except (TypeError, ValueError):

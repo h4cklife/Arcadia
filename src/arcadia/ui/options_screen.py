@@ -34,6 +34,10 @@ from ..hw.deck import builtin_profiles as _deck_builtin_profiles
 from ..common.attract_demos import add_game as demo_add_game
 from ..common.attract_demos import remove_game as demo_remove_game
 
+# F4 "Visual Pinball" renderer choices (see launchers/vpinball.py RENDERERS).
+VPX_RENDERER_LABELS = {"bgfx": "BGFX (backglass can use a 2nd screen)",
+                       "gl": "OpenGL (backglass inside the playfield only)"}
+
 
 def _cycle(options: list, current, step: int):
     idx = options.index(current) if current in options else 0
@@ -433,7 +437,9 @@ class ConfigScreen(_RowScreen):
                  snd_get=None, snd_set=None, snd_library=None, snd_preview=None,
                  demo_games_count: int = 0,
                  demo_seconds_get=None, demo_seconds_set=None,
-                 deck_profile_get=None, deck_profile_set=None) -> None:
+                 deck_profile_get=None, deck_profile_set=None, deck_profile_choices=None,
+                 vpx_renderer_get=None, vpx_renderer_set=None,
+                 vpx_renderer_installed=None) -> None:
         super().__init__()
         self.saves = saves
         self.categories = categories
@@ -467,8 +473,14 @@ class ConfigScreen(_RowScreen):
         self.demo_seconds_get = demo_seconds_get  # () -> default seconds per game
         self.demo_seconds_set = demo_seconds_set  # (seconds) -> None, persists it
         # Which deck profile is active (F3 calibrates whichever one this picks).
-        self.deck_profile_get = deck_profile_get  # () -> profile name
-        self.deck_profile_set = deck_profile_set  # (name) -> None, persists it (restart to apply)
+        self.deck_profile_get = deck_profile_get  # () -> choice key
+        self.deck_profile_set = deck_profile_set  # (key) -> None, persists it (restart to apply)
+        # () -> [(key, label)]: control presets ("preset:xarcade"...) + built-in
+        # profiles. Without it the row cycles the built-in profile names.
+        self.deck_profile_choices = deck_profile_choices
+        self.vpx_renderer_get = vpx_renderer_get  # () -> "bgfx" | "gl"
+        self.vpx_renderer_set = vpx_renderer_set  # (renderer) -> None, persists it (next launch)
+        self.vpx_renderer_installed = vpx_renderer_installed or (lambda r: True)
 
     def open(self, keep_position: bool = False) -> None:
         self.status = ""
@@ -479,11 +491,28 @@ class ConfigScreen(_RowScreen):
             self.top = 0
         self.active = True
 
+    def _deck_choices(self) -> list[tuple[str, str]]:
+        if self.deck_profile_choices is not None:
+            return list(self.deck_profile_choices())
+        return [(k, k) for k in _deck_builtin_profiles()]
+
+    def _deck_label(self, key: str) -> str:
+        """The choice's label; a deck that matches no preset (e.g. recalibrated
+        in F3) comes as "custom:<profile>" and shows as "<profile> (custom)"."""
+        for k, label in self._deck_choices():
+            if k == key:
+                return label
+        if key.startswith("custom:"):
+            return f"{key[len('custom:'):]} (custom)"
+        return key
+
     def _build(self) -> None:
         rows: list[tuple] = []
         if self.deck_profile_get is not None:
             rows += [("header", "ARCADE DECK (F3 calibrates this profile)"),
                      ("deck_profile",)]
+        if self.vpx_renderer_get is not None:
+            rows += [("header", "VISUAL PINBALL"), ("vpx_renderer",)]
         if self.theme_get is not None and self.themes:
             rows += [("header", "APPEARANCE"), ("theme",)]
             if self.link_get is not None:
@@ -584,7 +613,13 @@ class ConfigScreen(_RowScreen):
         if kind == "demo_seconds":
             return "Default demo length", f"{self.demo_seconds_get()}s per game"
         if kind == "deck_profile":
-            return "Deck profile", self.deck_profile_get()
+            return "Deck profile", self._deck_label(self.deck_profile_get())
+        if kind == "vpx_renderer":
+            r = self.vpx_renderer_get()
+            label = VPX_RENDERER_LABELS.get(r, r)
+            if not self.vpx_renderer_installed(r):
+                label += "  (not installed)"
+            return "Renderer", label
         if kind == "snd_on":
             return "Menu sounds", "on" if self.snd_get("sounds") else "off"
         if kind == "snd_vol":
@@ -756,10 +791,20 @@ class ConfigScreen(_RowScreen):
             new = _cycle(list(DEMO_SECONDS_CHOICES), self.demo_seconds_get(), step)
             self.demo_seconds_set(new)
             self.status = f"attract demos: {new}s per game (saved)"
+        elif kind == "vpx_renderer":
+            new = _cycle(list(VPX_RENDERER_LABELS), self.vpx_renderer_get(), step)
+            self.vpx_renderer_set(new)
+            self.status = (f"Visual Pinball renderer: {VPX_RENDERER_LABELS[new]} (saved — "
+                           "next table launch)")
+            if not self.vpx_renderer_installed(new):
+                self.status = (f"{VPX_RENDERER_LABELS[new]} not installed — run: python3 "
+                               f"scripts/fetch_vpinball.py --renderer {new}")
         elif kind == "deck_profile":
-            new = _cycle(list(_deck_builtin_profiles()), self.deck_profile_get(), step)
+            keys = [k for k, _label in self._deck_choices()]
+            new = _cycle(keys, self.deck_profile_get(), step)
             self.deck_profile_set(new)
-            self.status = f"deck profile: {new} (saved — restart Arcadia to apply)"
+            self.status = (f"deck profile: {self._deck_label(new)} "
+                           "(saved — restart Arcadia to apply)")
         elif kind == "temps_pos":
             new = _cycle(list(temps_view.POSITIONS), self.temps_get(), step)
             self.temps_set(new)

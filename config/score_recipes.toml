@@ -222,6 +222,28 @@ entries = 10
 score = { addr = 0, len = 2, stride = 2, enc = "bcd_le", scale = 10 }
 name = { addr = 23, len = 3, stride = 3, enc = "chars", charset = "asteroids" }
 
+# ------------------------------------------------------ Visual Pinball X ----
+# A VPX table saves its high-score list in <table folder>/user/VPReg.ini (plain
+# text, written by the table when a game ends). No recipe is needed for tables
+# that use the common keys HighScore1 / HighScore1Name, HighScore2 / ... — they
+# are read automatically. A recipe is only for tables that name them differently:
+#   source  = "vpreg"
+#   section = the [section] in VPReg.ini
+#   vpx     = table folder or .vpx names (optional; without it, any table whose
+#             VPReg.ini has `section` matches)
+#   [game.X.table] entries = how many; score / name = the key names, "{n}" = 1, 2...
+# A table only saves scores that make its list: Arcadia records a VPX score when a
+# new entry appears in that list during a game, with the name typed into the table.
+[game.lol_pinball_vpx]
+title = "League of Legends Pinball"
+console = "vpx"
+source = "vpreg"
+section = "lol_pinball"
+[game.lol_pinball_vpx.table]
+entries = 5
+score = "HS{n}"
+name = "HN{n}"
+
 # Not yet supported (their saves don't show a score that pins the address down):
 # Ninja Gaiden, Duck Hunt, Baby Boomer, Pinball Quest,
 # Rock 'n Ball, Tecmo Bowl, Monopoly; SNES: Rocky & Bullwinkle,

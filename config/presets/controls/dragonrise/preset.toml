@@ -1,0 +1,8 @@
+# Arcadia control preset — applied by the installer (--controls dragonrise) or
+# F4 → Deck profile. Copies deck.toml and retroarch-input.cfg (and
+# vpinball_buttons.toml, if present here) into config/.
+# This is the original Arcadia cabinet's mapping: two DragonRise USB encoder
+# boards. P1/P2 are pinned to that cabinet's USB ports — on other hardware,
+# redo F3 → P1 device / P2 device.
+label = "DragonRise joysticks (Arcadia cabinet)"
+description = "two DragonRise USB encoder boards, P1/P2 picked by USB port"
